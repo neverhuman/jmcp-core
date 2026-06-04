@@ -285,6 +285,44 @@ fn mcp_capability_invoke_maps_runtime_outcome_into_success_observation() {
 }
 
 #[test]
+fn invoke_with_repeated_idempotency_key_reuses_prior_observation() {
+    let runtime = CannedRuntime::ok(runtime_outcome(json!({
+        "host": "loopback",
+        "load": 0.12,
+    })));
+    let state = test_state().with_runtime(runtime.clone());
+
+    let first = state
+        .call_tool(
+            "jeryu.system.snapshot",
+            ToolCallRequest {
+                input: json!({ "detail": "summary" }),
+                reason: Some("first".to_owned()),
+                lease_holder: None,
+                idempotency_key: Some("snapshot-once".to_owned()),
+            },
+        )
+        .unwrap();
+    let second = state
+        .call_tool(
+            "jeryu.system.snapshot",
+            ToolCallRequest {
+                input: json!({ "detail": "full" }),
+                reason: Some("repeat".to_owned()),
+                lease_holder: None,
+                idempotency_key: Some("snapshot-once".to_owned()),
+            },
+        )
+        .unwrap();
+
+    assert_eq!(first, second);
+    assert_eq!(runtime.invocation_count(), 1);
+    let calls = state.tool_calls().unwrap();
+    assert_eq!(calls["plans"].as_array().unwrap().len(), 1);
+    assert_eq!(calls["observations"].as_array().unwrap().len(), 1);
+}
+
+#[test]
 fn unreachable_mcp_runtime_records_failed_observation_not_synthetic_success() {
     let runtime = CannedRuntime::err(BrokerError::Transport {
         endpoint: "jeryu-mcp".to_owned(),

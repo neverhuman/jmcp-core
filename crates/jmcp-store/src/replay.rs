@@ -63,7 +63,7 @@ impl SqliteStore {
             let (aggregate_id, event_type, data) = row?;
             let aggregate_id = Uuid::parse_str(&aggregate_id)?;
             match event_type.as_str() {
-                event if event.starts_with("work_order.") => {
+                event if is_work_order_snapshot_event(event) => {
                     let work_order: WorkOrder = serde_json::from_str(&data)?;
                     projection.work_orders.insert(work_order.id, work_order);
                 }
@@ -314,6 +314,14 @@ impl SqliteStore {
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .map_err(Into::into)
     }
+}
+
+fn is_work_order_snapshot_event(event_type: &str) -> bool {
+    event_type.starts_with("work_order.")
+        || matches!(
+            event_type,
+            "microtask.leased" | "microtask.completed" | "microtask.failed"
+        )
 }
 
 fn toolplane_kind(event_type: &str) -> Option<&'static str> {

@@ -116,6 +116,35 @@ fn replay_reconstructs_projections_identically_after_wipe() {
     );
 }
 
+#[test]
+fn replay_reconstructs_microtask_lifecycle_snapshots() {
+    let store = SqliteStore::in_memory().unwrap();
+    let mut leased = work_order("t/s/microtask");
+    let submitted = leased.clone();
+    let _lease = leased.lease("worker", Duration::minutes(5)).unwrap();
+    let mut completed = leased.clone();
+    completed.add_evidence("microtask.output", "sha256:microtask");
+    completed.complete().unwrap();
+
+    store
+        .append_work_order("work_order.submitted", &submitted)
+        .unwrap();
+    store
+        .append_work_order("microtask.leased", &leased)
+        .unwrap();
+    store
+        .append_work_order("microtask.completed", &completed)
+        .unwrap();
+
+    assert_eq!(
+        store.get_work_order(completed.id).unwrap(),
+        Some(completed.clone())
+    );
+    let checkpoint = store.rebuild_work_order_projection_from_events().unwrap();
+    assert_eq!(checkpoint.rebuilt_work_orders, 1);
+    assert_eq!(store.get_work_order(completed.id).unwrap(), Some(completed));
+}
+
 // ---------------------------------------------------------------------------
 // Live writes and replay both fold evidence into `work_order.evidence`.
 // ---------------------------------------------------------------------------

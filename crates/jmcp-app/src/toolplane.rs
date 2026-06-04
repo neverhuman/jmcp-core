@@ -256,6 +256,15 @@ impl AppState {
         association: Option<PlanAssociation>,
     ) -> AppResult<ToolObservation> {
         let capability = self.find_capability(capability_id)?;
+        if mode == ToolCallMode::Invoke {
+            if let Some(observation) = self.prior_tool_observation_for_idempotency(
+                capability_id,
+                mode,
+                request.idempotency_key.as_deref(),
+            )? {
+                return Ok(observation);
+            }
+        }
         let denied = mode == ToolCallMode::Invoke && !capability.risk_tier.auto_allowed();
         let execution = match (mode, denied) {
             (ToolCallMode::DryRun, _) => broker::BrokerExecution::dry_run(&capability),
@@ -317,6 +326,34 @@ impl AppState {
             ))?;
         }
         Ok(observation)
+    }
+
+    fn prior_tool_observation_for_idempotency(
+        &self,
+        capability_id: &str,
+        mode: ToolCallMode,
+        idempotency_key: Option<&str>,
+    ) -> AppResult<Option<ToolObservation>> {
+        let Some(idempotency_key) = idempotency_key.filter(|key| !key.is_empty()) else {
+            return Ok(None);
+        };
+        let store = self.store.lock().expect("store lock");
+        let plans = store.list_tool_call_plans()?;
+        let observations = store.list_tool_observations()?;
+        for plan in plans {
+            if plan.capability_id == capability_id
+                && plan.mode == mode
+                && plan.idempotency_key.as_deref() == Some(idempotency_key)
+            {
+                if let Some(observation) = observations
+                    .iter()
+                    .find(|observation| observation.call_id == plan.id)
+                {
+                    return Ok(Some(observation.clone()));
+                }
+            }
+        }
+        Ok(None)
     }
 
     fn find_capability(&self, capability_id: &str) -> AppResult<CapabilityCard> {

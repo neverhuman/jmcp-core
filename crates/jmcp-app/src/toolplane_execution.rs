@@ -19,7 +19,10 @@ impl AppState {
             .get_plan_dag(id)?
             .ok_or_else(|| AppError::State(format!("plan not found: {id}")))?;
 
-        if plan.status == PlanStatus::Cancelled {
+        if matches!(
+            plan.status,
+            PlanStatus::Completed | PlanStatus::Cancelled | PlanStatus::Failed | PlanStatus::Denied
+        ) {
             return Ok(plan);
         }
 

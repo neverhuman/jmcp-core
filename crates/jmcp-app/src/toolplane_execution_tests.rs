@@ -44,6 +44,28 @@ fn executes_auto_nodes_and_records_plan_observations() {
 }
 
 #[test]
+fn terminal_plan_execution_is_replay_safe_noop() {
+    let state = test_state();
+    let plan = create_plan_for(&state, "Recall memory context for the work");
+
+    let executed = state.execute_plan(plan.id).unwrap();
+    let calls_after_first = state.tool_calls().unwrap();
+    assert_eq!(
+        calls_after_first["observations"].as_array().unwrap().len(),
+        1
+    );
+
+    let rerun = state.execute_plan(plan.id).unwrap();
+
+    assert_eq!(rerun, executed);
+    let calls_after_rerun = state.tool_calls().unwrap();
+    assert_eq!(
+        calls_after_rerun["observations"].as_array().unwrap().len(),
+        1
+    );
+}
+
+#[test]
 fn execution_stops_before_approval_gated_node_and_records_escalation() {
     let state = test_state();
     let plan = state
