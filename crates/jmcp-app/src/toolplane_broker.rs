@@ -1,4 +1,4 @@
-use jmcp_broker::JankuraiAudit;
+use jmcp_broker::{BrokerError, JankuraiAudit, McpCall, RuntimeOutcome};
 use jmcp_domain::{
     AskKind, AskRequest, CapabilityCard, Evidence, MemoryQuery, PlanRequest, ToolCallStatus,
 };
@@ -53,6 +53,39 @@ impl BrokerExecution {
         }
     }
 
+    /// Map a runtime [`RuntimeOutcome`] into the same `BrokerExecution` shape the
+    /// internal providers produce. A provider-side tool failure (carried as a
+    /// `diagnostic_class` on the outcome) is preserved as a `Failed` observation
+    /// rather than reported as success.
+    fn from_runtime_outcome(operation: &str, outcome: RuntimeOutcome) -> Self {
+        match outcome.diagnostic_class {
+            Some(diagnostic_class) => Self {
+                status: ToolCallStatus::Failed,
+                output: json!({
+                    "accepted": false,
+                    "operation": operation,
+                    "runtime": "mcp",
+                    "result": outcome.output,
+                }),
+                evidence: outcome.evidence,
+                redacted: outcome.redacted,
+                diagnostic_class: Some(diagnostic_class),
+            },
+            None => Self {
+                status: ToolCallStatus::Completed,
+                output: json!({
+                    "accepted": true,
+                    "operation": operation,
+                    "runtime": "mcp",
+                    "result": outcome.output,
+                }),
+                evidence: outcome.evidence,
+                redacted: outcome.redacted,
+                diagnostic_class: None,
+            },
+        }
+    }
+
     fn failed(diagnostic_class: &str, output: Value, evidence: Vec<Evidence>) -> Self {
         Self {
             status: ToolCallStatus::Failed,
@@ -81,7 +114,39 @@ impl AppState {
             "jankurai.proof.audit" | "jankurai.risk.repair-plan" => {
                 execute_jankurai_report(capability)
             }
-            _ => runtime_not_wired(capability),
+            id => match mcp_upstream_tool(id) {
+                Some(tool) => self.execute_mcp_capability(capability, tool, input),
+                None => runtime_not_wired(capability),
+            },
+        }
+    }
+
+    /// Drive an external MCP-runtime capability: build an [`McpCall`] from the
+    /// capability's upstream tool and the call input, invoke the injected
+    /// runtime, and map the outcome into the internal `BrokerExecution` shape. A
+    /// transport/JSON-RPC failure becomes a `Failed` observation with a concrete
+    /// `runtime_unreachable` diagnostic — never synthetic success, never
+    /// `runtime_not_wired`.
+    fn execute_mcp_capability(
+        &self,
+        capability: &CapabilityCard,
+        upstream_tool: &str,
+        input: Value,
+    ) -> BrokerExecution {
+        let arguments = if input.is_object() || input.is_null() {
+            input
+        } else {
+            json!({ "value": input })
+        };
+        let call = McpCall::new(upstream_tool, arguments);
+        let runtime = self.runtime.clone();
+        // The store mutex is not held here (the caller computes the execution
+        // before re-locking to persist), so it is safe to drive the async
+        // runtime to completion on a dedicated current-thread executor without
+        // entangling the ambient request runtime.
+        match invoke_runtime_blocking(runtime, call) {
+            Ok(outcome) => BrokerExecution::from_runtime_outcome(&capability.id, outcome),
+            Err(err) => runtime_unreachable(capability, upstream_tool, &err),
         }
     }
 
@@ -276,6 +341,70 @@ fn runtime_not_wired(capability: &CapabilityCard) -> BrokerExecution {
             &format!("jmcp://capability/{}/runtime", capability.id),
         )],
     )
+}
+
+/// Resolve a JMCP capability id to the upstream jeryu-mcp wire tool it brokers,
+/// or `None` when the capability has no MCP runtime mapping (and so still falls
+/// through to [`runtime_not_wired`]).
+fn mcp_upstream_tool(capability_id: &str) -> Option<&'static str> {
+    match capability_id {
+        "jeryu.system.snapshot" => Some("jeryu.get_system_snapshot"),
+        _ => None,
+    }
+}
+
+/// An MCP runtime that could not be reached, timed out, returned a non-success
+/// HTTP status, or answered with a JSON-RPC error. This is a concrete failure —
+/// not synthetic success and not `runtime_not_wired`.
+fn runtime_unreachable(
+    capability: &CapabilityCard,
+    upstream_tool: &str,
+    err: &BrokerError,
+) -> BrokerExecution {
+    BrokerExecution::failed(
+        "runtime_unreachable",
+        json!({
+            "accepted": false,
+            "operation": capability.id,
+            "provider": capability.provider,
+            "transport": capability.transport,
+            "upstreamTool": upstream_tool,
+            "reason": err.to_string(),
+        }),
+        vec![evidence(
+            "broker.runtime.unreachable",
+            &format!("jmcp://capability/{}/runtime", capability.id),
+        )],
+    )
+}
+
+/// Drive the async [`jmcp_broker::ToolRuntime::invoke`] to completion from a
+/// synchronous broker call. The future runs on a dedicated current-thread
+/// executor inside its own thread so it neither requires nor disturbs the
+/// ambient request runtime, and the store mutex is never held across it (the
+/// caller persists only after this returns).
+fn invoke_runtime_blocking(
+    runtime: std::sync::Arc<dyn jmcp_broker::ToolRuntime>,
+    call: McpCall,
+) -> jmcp_broker::Result<RuntimeOutcome> {
+    std::thread::scope(|scope| {
+        scope
+            .spawn(move || {
+                let executor = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(|err| BrokerError::Transport {
+                        endpoint: "mcp-runtime".to_owned(),
+                        detail: format!("failed to start broker runtime executor: {err}"),
+                    })?;
+                executor.block_on(runtime.invoke(call))
+            })
+            .join()
+            .map_err(|_| BrokerError::Transport {
+                endpoint: "mcp-runtime".to_owned(),
+                detail: "broker runtime executor thread panicked".to_owned(),
+            })?
+    })
 }
 
 fn memory_query_from_input(input: &Value) -> Result<MemoryQuery, String> {

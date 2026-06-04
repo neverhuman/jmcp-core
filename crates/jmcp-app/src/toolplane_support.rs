@@ -110,6 +110,17 @@ pub(super) fn builtin_capabilities() -> Vec<CapabilityCard> {
             jeryu.health,
         ),
         card(
+            "jeryu.system.snapshot",
+            "Jeryu System Snapshot",
+            "jeryu",
+            "jeryu",
+            "Read the jeryu-mcp governed system snapshot over the MCP runtime.",
+            CapabilityTransport::Mcp,
+            RiskTier::R0,
+            SideEffectClass::ReadOnly,
+            jeryu.health,
+        ),
+        card(
             "jeryu.ci.evidence",
             "Jeryu CI Evidence",
             "jeryu",

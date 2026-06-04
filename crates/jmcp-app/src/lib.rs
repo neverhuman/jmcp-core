@@ -95,6 +95,7 @@ impl std::error::Error for ApprovalDecisionError {}
 pub struct AppState {
     store: Arc<Mutex<SqliteStore>>,
     policy: Arc<dyn AttentionPolicy>,
+    runtime: Arc<dyn jmcp_broker::ToolRuntime>,
 }
 
 impl AppState {
@@ -102,7 +103,16 @@ impl AppState {
         Self {
             store: Arc::new(Mutex::new(store)),
             policy: Arc::new(DefaultAttentionPolicy),
+            runtime: Arc::new(toolplane::default_jeryu_mcp_runtime()),
         }
+    }
+
+    /// Override the injected MCP [`jmcp_broker::ToolRuntime`]. Tests inject a
+    /// canned runtime so the broker wiring is exercised offline; production keeps
+    /// the loopback jeryu-mcp default minted in [`AppState::new`].
+    pub fn with_runtime(mut self, runtime: Arc<dyn jmcp_broker::ToolRuntime>) -> Self {
+        self.runtime = runtime;
+        self
     }
 
     pub fn submit_envelope(&self, envelope: Envelope) -> AppResult<WorkOrder> {
