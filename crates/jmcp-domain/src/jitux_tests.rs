@@ -247,6 +247,59 @@ fn jitux_contract_validator_rejects_invalid_frame_shape() {
 }
 
 #[test]
+fn jitux_embedded_schema_rejects_nested_contract_violations() {
+    let frame = JituxFrame::PaneUpsert {
+        base: base(1),
+        pane: pane("pane:queue", PaneStatus::Predicted, CardLod::Ghost),
+    };
+
+    let mut missing_nested = serde_json::to_value(&frame).unwrap();
+    missing_nested["pane"]
+        .as_object_mut()
+        .unwrap()
+        .remove("preparedTabs");
+    assert_contract_message(&missing_nested, "missing required property 'preparedTabs'");
+
+    let mut extra_nested = serde_json::to_value(&frame).unwrap();
+    extra_nested["pane"]["preview"]["unexpected"] = serde_json::json!("reject");
+    assert_contract_message(&extra_nested, "unexpected property 'unexpected'");
+
+    let mut invalid_enum = serde_json::to_value(&frame).unwrap();
+    invalid_enum["pane"]["risk"] = serde_json::json!("critical");
+    assert_contract_message(&invalid_enum, "not an allowed enum value");
+}
+
+#[test]
+fn jitux_embedded_schema_rejects_bounded_hostile_shapes() {
+    let prepare = JituxFrame::PanePrepare {
+        base: base(2),
+        pane: pane("pane:queue", PaneStatus::Predicted, CardLod::Ghost),
+        reason: "Queue blockers are relevant to the prompt.".to_owned(),
+    };
+
+    let mut wrong_one_of = serde_json::to_value(&prepare).unwrap();
+    wrong_one_of["reason"] = serde_json::json!([["not"], ["a"], ["rank reason"]]);
+    assert_contract_message(&wrong_one_of, "oneOf");
+
+    let mut wrong_type = serde_json::to_value(&prepare).unwrap();
+    wrong_type["pane"]["preview"]["counters"][0]["value"] = serde_json::json!({
+        "bounded": "object value"
+    });
+    assert_contract_message(&wrong_type, "type mismatch");
+
+    let mut bounded_array = serde_json::to_value(&prepare).unwrap();
+    bounded_array["pane"]["preparedTabs"] = serde_json::json!([
+        "evidence",
+        "replay",
+        "systems",
+        "actions",
+        "raw",
+        "invalid-tab"
+    ]);
+    assert_contract_message(&bounded_array, "not an allowed enum value");
+}
+
+#[test]
 fn jitux_rank_reasons_are_user_visible() {
     let reason = rank_reason();
 
@@ -254,4 +307,11 @@ fn jitux_rank_reasons_are_user_visible() {
     assert!(reason.factors.blockedness > 0.0);
     assert!(reason.factors.approval_expiry_pressure > 0.0);
     assert!(reason.explanation.contains("Blocked queue item"));
+}
+
+fn assert_contract_message(value: &serde_json::Value, expected: &str) {
+    assert!(matches!(
+        validate_jitux_frame_contract(value),
+        Err(JituxValidationError::Contract(message)) if message.contains(expected)
+    ));
 }
