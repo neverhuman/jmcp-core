@@ -145,3 +145,52 @@ async fn reason_kind_routes_to_fusion_run() {
     adapter.execute(&work_order).await.unwrap();
     assert_eq!(*client.last.lock().unwrap(), "run");
 }
+
+/// Canned completer: records the prompt it received and returns a fixed text,
+/// with no notion of a model or key. It exists to prove `jnoccio_complete`
+/// requires nothing from the caller beyond a prompt.
+struct CannedCompleter {
+    reply: String,
+    seen_prompt: std::sync::Mutex<Option<String>>,
+}
+
+#[async_trait]
+impl LightCompleter for CannedCompleter {
+    async fn complete(&self, prompt: &str) -> Result<String> {
+        *self.seen_prompt.lock().unwrap() = Some(prompt.to_owned());
+        Ok(self.reply.clone())
+    }
+}
+
+#[tokio::test]
+async fn jnoccio_complete_returns_text_from_prompt_only() {
+    let completer = CannedCompleter {
+        reply: "the moon is 384400 km away".to_owned(),
+        seen_prompt: std::sync::Mutex::new(None),
+    };
+    // The caller passes ONLY a prompt: no model, no provider, no key.
+    let text = jnoccio_complete(&completer, "how far is the moon?")
+        .await
+        .unwrap();
+    assert_eq!(text, "the moon is 384400 km away");
+    assert_eq!(
+        completer.seen_prompt.lock().unwrap().as_deref(),
+        Some("how far is the moon?")
+    );
+}
+
+/// Live smoke test: one tiny real completion against jnoccio. OFF by default;
+/// run with `JMCP_JNOCCIO_LIVE=1 cargo test -p jmcp-adapter-jekko -- --ignored`.
+/// Auto-routed through the fusion alias; the bearer (if any) is never logged.
+#[tokio::test]
+#[ignore = "live: set JMCP_JNOCCIO_LIVE=1 to hit the real jnoccio service"]
+async fn jnoccio_complete_live_smoke() {
+    if std::env::var("JMCP_JNOCCIO_LIVE").as_deref() != Ok("1") {
+        return;
+    }
+    let client = HttpJekkoClient::from_env();
+    let text = jnoccio_complete(&client, "reply with the single word READY")
+        .await
+        .expect("live jnoccio completion failed");
+    assert!(!text.trim().is_empty(), "live completion returned no text");
+}
