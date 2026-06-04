@@ -1,3 +1,4 @@
 # Constraints
 
-Declare durable database truth (checks, FKs) appropriate to your stack.
+Declare durable database truth that must remain aligned with `db/migrations/`
+and `jmcp-store` replay tests.

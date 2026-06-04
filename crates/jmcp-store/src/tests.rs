@@ -11,7 +11,126 @@ use jmcp_domain::{
     VoiceSessionState, WorkOrder,
 };
 use serde_json::json;
+use std::{fs, path::PathBuf};
 use uuid::Uuid;
+
+fn migration_test_anchor() -> chrono::DateTime<Utc> {
+    chrono::DateTime::parse_from_rfc3339("2026-06-04T12:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc)
+}
+
+fn migration_test_db_path(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("jmcp-store-{name}-{}.sqlite3", Uuid::new_v4()))
+}
+
+fn migration_test_work_order(subject: &str) -> WorkOrder {
+    let mut work_order = WorkOrder::submit(subject, "demo", json!({ "subject": subject }));
+    work_order.created_at = migration_test_anchor();
+    work_order.updated_at = migration_test_anchor();
+    work_order
+}
+
+#[test]
+fn fresh_file_database_applies_sql_migrations() {
+    let path = migration_test_db_path("fresh-migrate");
+    {
+        let store = SqliteStore::open(&path).unwrap();
+        for table in [
+            "events",
+            "work_orders",
+            "leases",
+            "approvals",
+            "approval_challenges",
+            "evidence",
+            "adapter_health",
+            "effect_ledger",
+            "control_plane_records",
+            "toolplane_records",
+            "replay_checkpoints",
+        ] {
+            let exists: i64 = store
+                .conn
+                .query_row(
+                    "select count(*) from sqlite_master where type = 'table' and name = ?1",
+                    [table],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(exists, 1, "missing migrated table {table}");
+        }
+    }
+    let _ = fs::remove_file(path);
+}
+
+#[test]
+fn migration_sources_match_durable_sql_files() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let migration_dir = root.join("db/migrations");
+    let mut disk_names = fs::read_dir(&migration_dir)
+        .unwrap()
+        .filter_map(|entry| {
+            let path = entry.unwrap().path();
+            (path.extension().and_then(|ext| ext.to_str()) == Some("sql"))
+                .then(|| path.file_name().unwrap().to_string_lossy().to_string())
+        })
+        .collect::<Vec<_>>();
+    disk_names.sort();
+
+    let embedded_names = migration_sources()
+        .iter()
+        .map(|migration| migration.name.to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        disk_names, embedded_names,
+        "every db/migrations/*.sql file must be embedded by jmcp-store",
+    );
+
+    for migration in migration_sources() {
+        let disk_sql = fs::read_to_string(migration_dir.join(migration.name)).unwrap();
+        assert_eq!(
+            disk_sql, migration.sql,
+            "{} drifted from the embedded migration source",
+            migration.name,
+        );
+    }
+}
+
+#[test]
+fn file_database_reopens_and_replays_persisted_events() {
+    let path = migration_test_db_path("persisted-replay");
+    let work_order = migration_test_work_order("t/s/persisted");
+    let evidence = Evidence {
+        kind: "command.digest".to_owned(),
+        uri: "sha256:persisted".to_owned(),
+        captured_at: migration_test_anchor(),
+    };
+
+    {
+        let store = SqliteStore::open(&path).unwrap();
+        store
+            .append_work_order("work_order.submitted", &work_order)
+            .unwrap();
+        store
+            .record_evidence(Some(work_order.id), &evidence)
+            .unwrap();
+        assert_eq!(store.event_count().unwrap(), 2);
+    }
+
+    {
+        let store = SqliteStore::open(&path).unwrap();
+        assert_eq!(store.event_count().unwrap(), 2);
+        let checkpoint = store.rebuild_work_order_projection_from_events().unwrap();
+        assert_eq!(checkpoint.rebuilt_work_orders, 1);
+        let replayed = store
+            .get_work_order(work_order.id)
+            .unwrap()
+            .expect("persisted work order present after reopen");
+        assert_eq!(replayed.evidence, vec![evidence]);
+    }
+
+    let _ = fs::remove_file(path);
+}
 
 #[test]
 fn projects_work_orders() {

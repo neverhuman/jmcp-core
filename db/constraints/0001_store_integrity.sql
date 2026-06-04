@@ -1,0 +1,11 @@
+-- JMCP SQLite store durable constraint truth.
+-- Primary keys, not-null columns, and the approval token uniqueness constraint
+-- are declared in db/migrations/0001_initial.sql. This file names the
+-- invariants the migration and store tests must keep true.
+
+-- events.id is append-only and events.data is the replay source of truth.
+-- work_orders.id is the read-model projection key.
+-- approvals and leases are unique per (work_order_id, actor).
+-- approval_challenges.token_hash is unique and must not contain raw tokens.
+-- replay_checkpoints.last_event_id records the event watermark used to rebuild
+-- read models without reissuing side effects.
