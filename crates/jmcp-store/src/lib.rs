@@ -16,7 +16,8 @@ use jmcp_domain::{
 };
 use projection::{
     append_event_on, project_adapter_health_on, project_approval_challenge_on, project_approval_on,
-    project_effect_on, project_evidence_on, project_lease_on, project_work_order_on,
+    project_effect_on, project_evidence_on, project_lease_on, project_work_order_evidence_on,
+    project_work_order_on,
 };
 use rusqlite::{params, Connection};
 use thiserror::Error;
@@ -210,6 +211,9 @@ impl SqliteStore {
             &data,
         )?;
         project_evidence_on(&tx, work_order_id, evidence, &data)?;
+        if let Some(work_order_id) = work_order_id {
+            project_work_order_evidence_on(&tx, work_order_id, evidence)?;
+        }
         tx.commit()?;
         Ok(())
     }

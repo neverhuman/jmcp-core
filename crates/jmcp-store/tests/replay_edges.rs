@@ -40,15 +40,9 @@ fn work_order(subject: &str) -> WorkOrder {
 /// replay, captured as owned, comparable values so a pre/post-rebuild snapshot
 /// can be asserted equal.
 ///
-/// Work orders are captured by their core identity/status fields rather than the
-/// whole struct: the live write path and the replay path populate the embedded
-/// `work_order.evidence` vec differently (see
-/// `replay_folds_evidence_into_work_orders_unlike_the_live_path`), so comparing
-/// the full struct would conflate that documented asymmetry with an actual
-/// projection drift.
 fn projection_snapshot(store: &SqliteStore) -> Snapshot {
     Snapshot {
-        work_orders: work_order_identities(store),
+        work_orders: sorted_work_orders(store),
         leases: store.list_leases().unwrap(),
         approvals: store.list_approvals().unwrap(),
         evidence: store.list_evidence().unwrap(),
@@ -56,35 +50,15 @@ fn projection_snapshot(store: &SqliteStore) -> Snapshot {
     }
 }
 
-fn work_order_identities(store: &SqliteStore) -> Vec<WorkOrderIdentity> {
+fn sorted_work_orders(store: &SqliteStore) -> Vec<WorkOrder> {
     let mut work_orders = store.list_work_orders().unwrap();
     work_orders.sort_by(|left, right| left.id.cmp(&right.id));
     work_orders
-        .into_iter()
-        .map(|wo| WorkOrderIdentity {
-            id: wo.id,
-            subject: wo.subject,
-            status: wo.status,
-            task: wo.task,
-            created_at: wo.created_at,
-            updated_at: wo.updated_at,
-        })
-        .collect()
-}
-
-#[derive(Debug, PartialEq)]
-struct WorkOrderIdentity {
-    id: Uuid,
-    subject: String,
-    status: WorkOrderStatus,
-    task: jmcp_domain::Task,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
 }
 
 #[derive(Debug, PartialEq)]
 struct Snapshot {
-    work_orders: Vec<WorkOrderIdentity>,
+    work_orders: Vec<WorkOrder>,
     leases: Vec<Lease>,
     approvals: Vec<Approval>,
     evidence: Vec<Evidence>,
@@ -143,14 +117,11 @@ fn replay_reconstructs_projections_identically_after_wipe() {
 }
 
 // ---------------------------------------------------------------------------
-// Documented asymmetry: replay enriches `work_order.evidence`, the live write
-// path does not. This test PINS the current behavior so it is visible and any
-// future change (in either direction) is caught. See the FINDINGS report — this
-// is an asymmetry in production replay code, surfaced by the snapshot test above.
+// Live writes and replay both fold evidence into `work_order.evidence`.
 // ---------------------------------------------------------------------------
 
 #[test]
-fn replay_folds_evidence_into_work_orders_unlike_the_live_path() {
+fn live_and_replay_fold_evidence_into_work_orders_once() {
     let store = SqliteStore::in_memory().unwrap();
     let wo = work_order("t/s/fold");
     store
@@ -162,20 +133,23 @@ fn replay_folds_evidence_into_work_orders_unlike_the_live_path() {
         captured_at: anchor(),
     };
     store.record_evidence(Some(wo.id), &evidence).unwrap();
+    store.record_evidence(Some(wo.id), &evidence).unwrap();
 
-    // Live write path: evidence is recorded in the evidence table but the work
-    // order's embedded evidence vec stays empty.
     let live = store
         .get_work_order(wo.id)
         .unwrap()
         .expect("work order present");
-    assert!(
-        live.evidence.is_empty(),
-        "live record_evidence does not fold evidence into the work order",
+    assert_eq!(
+        live.evidence,
+        vec![evidence.clone()],
+        "live record_evidence folds evidence into the work order once",
     );
-    assert_eq!(store.list_evidence().unwrap(), vec![evidence.clone()]);
+    assert_eq!(
+        store.list_evidence().unwrap(),
+        vec![evidence.clone(), evidence.clone()],
+        "the evidence table keeps each recorded evidence event",
+    );
 
-    // Replay path: the same event log folds the evidence into the work order.
     store.rebuild_work_order_projection_from_events().unwrap();
     let replayed = store
         .get_work_order(wo.id)
@@ -184,7 +158,7 @@ fn replay_folds_evidence_into_work_orders_unlike_the_live_path() {
     assert_eq!(
         replayed.evidence,
         vec![evidence],
-        "replay folds evidence into the work order, unlike the live path",
+        "replay and live projections both fold evidence by URI once",
     );
 }
 

@@ -5,7 +5,7 @@ use jmcp_domain::{
     IncidentRecord, InventoryCard, JailgunRegistration, Lease, MemoryRecord, PromotionDecision,
     VoiceSession, WorkOrder,
 };
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -145,6 +145,34 @@ pub(crate) fn project_evidence_on(
         ],
     )?;
     Ok(())
+}
+
+pub(crate) fn project_work_order_evidence_on(
+    conn: &Connection,
+    work_order_id: Uuid,
+    evidence: &Evidence,
+) -> StoreResult<()> {
+    let data = conn
+        .query_row(
+            "select data from work_orders where id = ?1",
+            [work_order_id.to_string()],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?;
+    let Some(data) = data else {
+        return Ok(());
+    };
+    let mut work_order: WorkOrder = serde_json::from_str(&data)?;
+    if work_order
+        .evidence
+        .iter()
+        .any(|item| item.uri == evidence.uri)
+    {
+        return Ok(());
+    }
+    work_order.evidence.push(evidence.clone());
+    let data = serde_json::to_value(&work_order)?;
+    project_work_order_on(conn, &work_order, &data)
 }
 
 pub(crate) fn project_adapter_health_on(
