@@ -277,6 +277,21 @@ fn veox_status_invoke_completes_from_filesystem_provider() {
         .any(|item| item.kind == "veox.status"));
 }
 
+#[test]
+fn veox_results_invoke_completes_from_bounded_filesystem_provider() {
+    let state = test_state();
+    let observation = invoke(&state, "veox.results", json!({}));
+    assert_eq!(observation.status, ToolCallStatus::Completed);
+    assert_eq!(observation.output["operation"], "veox.results");
+    assert!(observation.output["candidates"].is_array());
+    assert!(observation.output["artifactCount"].as_u64().is_some());
+    assert!(observation
+        .evidence
+        .iter()
+        .any(|item| item.kind == "veox.results"));
+    assert_eq!(count_escalations(&state), 0);
+}
+
 // ---------------------------------------------------------------------------
 // Group 2 — R2 capabilities are denied before execution.
 // ---------------------------------------------------------------------------
@@ -378,13 +393,6 @@ fn jekko_reason_r1_unwired_records_failed() {
     // jekko.reason is R1 (auto-allowed) so it reaches the execute path, where it
     // falls through to runtime_not_wired rather than being denied.
     assert_runtime_not_wired("jekko.reason", json!({ "prompt": "reason" }));
-}
-
-#[test]
-fn veox_results_unwired_records_failed() {
-    // veox.results is R0 Filesystem but has no provider arm, so it falls through
-    // to runtime_not_wired (unlike its sibling veox.status, which is wired).
-    assert_runtime_not_wired("veox.results", json!({}));
 }
 
 // ---------------------------------------------------------------------------

@@ -8,6 +8,7 @@ use std::path::Path;
 use crate::AppState;
 
 use super::support::{dry_run_output, evidence};
+use super::veox::{execute_veox_results, execute_veox_status};
 
 pub(super) struct BrokerExecution {
     pub(super) status: ToolCallStatus,
@@ -43,7 +44,7 @@ impl BrokerExecution {
         }
     }
 
-    fn completed(output: Value, evidence: Vec<Evidence>) -> Self {
+    pub(super) fn completed(output: Value, evidence: Vec<Evidence>) -> Self {
         Self {
             status: ToolCallStatus::Completed,
             output,
@@ -111,6 +112,7 @@ impl AppState {
             "jmcp.ask" => self.execute_ask(input, None),
             "jmcp.ask.code" => self.execute_ask(input, Some(AskKind::Code)),
             "veox.status" => execute_veox_status(),
+            "veox.results" => execute_veox_results(),
             "jankurai.proof.audit" | "jankurai.risk.repair-plan" => {
                 execute_jankurai_report(capability)
             }
@@ -246,33 +248,6 @@ impl AppState {
             Err(err) => provider_error("ask", err),
         }
     }
-}
-
-fn execute_veox_status() -> BrokerExecution {
-    let root = Path::new("/home/ubuntu/veox-split");
-    let entries = std::fs::read_dir(root)
-        .map(|entries| {
-            entries
-                .filter_map(|entry| {
-                    entry
-                        .ok()
-                        .and_then(|entry| entry.file_name().into_string().ok())
-                })
-                .take(20)
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    BrokerExecution::completed(
-        json!({
-            "accepted": true,
-            "operation": "veox.status",
-            "root": root.display().to_string(),
-            "available": root.exists(),
-            "readable": root.is_dir(),
-            "entries": entries,
-        }),
-        vec![evidence("veox.status", "jmcp://veox/status")],
-    )
 }
 
 fn execute_jankurai_report(capability: &CapabilityCard) -> BrokerExecution {
