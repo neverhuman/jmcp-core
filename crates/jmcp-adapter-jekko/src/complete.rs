@@ -40,13 +40,13 @@ impl LightCompleter for HttpJekkoClient {
 
 /// Fail-closed filter over a run outcome's assistant text.
 ///
-/// A missing or empty `assistant_text` is an error, never a silent empty
-/// string. Pulled out of the [`LightCompleter`] impl so the fail-closed
-/// contract is verifiable offline, without the gated live service.
+/// A missing, empty, or whitespace-only `assistant_text` is an error, never a
+/// silent empty string. Pulled out of the [`LightCompleter`] impl so the
+/// fail-closed contract is verifiable offline, without the gated live service.
 fn require_text(outcome: JekkoRunOutcome) -> Result<String> {
     outcome
         .assistant_text
-        .filter(|text| !text.is_empty())
+        .filter(|text| !text.trim().is_empty())
         .context("jnoccio completion returned no text")
 }
 
@@ -97,6 +97,14 @@ mod tests {
         assert!(
             require_text(outcome_with(Some(String::new()))).is_err(),
             "empty assistant text must fail closed, never a silent empty string"
+        );
+    }
+
+    #[test]
+    fn whitespace_only_text_fails_closed() {
+        assert!(
+            require_text(outcome_with(Some("   \n\t ".to_owned()))).is_err(),
+            "whitespace-only assistant text must fail closed like an empty string"
         );
     }
 }

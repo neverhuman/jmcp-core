@@ -12,6 +12,23 @@ use crate::{
 
 const JAILGUN_TOKEN_HEADER: &str = "x-jailgun-token";
 
+// Run statuses that mean the run is finished and the summary is final. Any other
+// recognized status (queued, pending, in_progress, running) is non-terminal and
+// must keep the poll loop going on both the MCP and REST surfaces.
+const JAILGUN_TERMINAL_STATUSES: [&str; 3] = ["succeeded", "failed", "cancelled"];
+
+fn jailgun_status_is_terminal(status: &str) -> bool {
+    JAILGUN_TERMINAL_STATUSES.contains(&status)
+}
+
+// Outcome of a single MCP summary probe. Only `NotReady` lets `wait_for_summary`
+// fall back to REST: a forbidden/invalid payload (e.g. leaked prompt text) is a
+// hard `Err` so the REST path cannot mask it.
+enum McpProbe {
+    Ready(JailgunSummary),
+    NotReady,
+}
+
 #[async_trait]
 pub(crate) trait JailgunRunClient: Send + Sync + std::fmt::Debug {
     async fn start_run(&self, request: &Value) -> Result<JailgunAcceptedRun>;
@@ -122,7 +139,10 @@ impl JailgunRunClient for HttpJailgunRunClient {
     ) -> Result<JailgunSummary> {
         validate_jailgun_client_config(&self.base_url, &self.token)?;
         if let Some(run_id) = run_id_from_summary_url(summary_url) {
-            if let Ok(summary) = self.wait_for_mcp_summary(&run_id, timeout).await {
+            // A successful MCP summary wins; an unavailable MCP surface falls
+            // through to REST; a forbidden/invalid MCP payload (leaked prompt,
+            // bad wire version) fails hard so REST cannot mask it.
+            if let Some(summary) = self.wait_for_mcp_summary(&run_id, timeout).await? {
                 return Ok(summary);
             }
         }
@@ -135,20 +155,32 @@ impl JailgunRunClient for HttpJailgunRunClient {
 }
 
 impl HttpJailgunRunClient {
+    // `Ok(Some(_))` is a final summary; `Ok(None)` means the MCP surface is
+    // unavailable and the caller should fall back to REST; `Err` is a hard
+    // failure (forbidden payload, bad wire version, or schema mismatch) that
+    // must propagate so REST cannot mask it.
     async fn wait_for_mcp_summary(
         &self,
         run_id: &str,
         timeout: Duration,
-    ) -> Result<JailgunSummary> {
+    ) -> Result<Option<JailgunSummary>> {
         let start = Instant::now();
         loop {
-            match self.try_mcp_summary_once(run_id).await {
-                Ok(summary) => return Ok(summary),
-                Err(error) => {
-                    if !error.to_string().contains("still running") {
-                        return Err(error);
-                    }
-                }
+            // Transport/unavailability errors from the MCP call signal a REST
+            // fall-back; payload validation errors are surfaced separately.
+            let value = match self
+                .mcp_tool_call(
+                    "jailgun.run_summary",
+                    serde_json::json!({ "run_id": run_id }),
+                )
+                .await
+            {
+                Ok(value) => value,
+                Err(_) => return Ok(None),
+            };
+            match self.read_mcp_summary(value)? {
+                McpProbe::Ready(summary) => return Ok(Some(summary)),
+                McpProbe::NotReady => {}
             }
             if start.elapsed() >= timeout {
                 anyhow::bail!("Jailgun MCP summary timed out");
@@ -157,19 +189,17 @@ impl HttpJailgunRunClient {
         }
     }
 
-    async fn try_mcp_summary_once(&self, run_id: &str) -> Result<JailgunSummary> {
-        let value = self
-            .mcp_tool_call(
-                "jailgun.run_summary",
-                serde_json::json!({ "run_id": run_id }),
-            )
-            .await?;
-        if value.get("status").and_then(Value::as_str) == Some("running") {
-            anyhow::bail!("Jailgun MCP summary is still running");
+    fn read_mcp_summary(&self, value: Value) -> Result<McpProbe> {
+        if let Some(status) = value.get("status").and_then(Value::as_str) {
+            if !jailgun_status_is_terminal(status) {
+                return Ok(McpProbe::NotReady);
+            }
         }
         ensure_no_prompt_text(&value)?;
         require_wire_version(&value, "Jailgun summary")?;
-        serde_json::from_value(value).context("Jailgun MCP summary does not match expected schema")
+        let summary = serde_json::from_value(value)
+            .context("Jailgun MCP summary does not match expected schema")?;
+        Ok(McpProbe::Ready(summary))
     }
 
     async fn wait_for_rest_summary(
@@ -203,6 +233,17 @@ impl HttpJailgunRunClient {
                 .await
                 .context("Jailgun summary response was not valid JSON")?;
             ensure_no_prompt_text(&json)?;
+            // A 200 carrying a non-terminal status (queued/pending/in_progress)
+            // is not the final summary; keep polling instead of dropping the run.
+            if let Some(run_status) = json.get("status").and_then(Value::as_str) {
+                if !jailgun_status_is_terminal(run_status) {
+                    if start.elapsed() >= timeout {
+                        anyhow::bail!("Jailgun summary timed out");
+                    }
+                    sleep(Duration::from_millis(250)).await;
+                    continue;
+                }
+            }
             require_wire_version(&json, "Jailgun summary")?;
             return serde_json::from_value(json)
                 .context("Jailgun summary does not match expected schema");

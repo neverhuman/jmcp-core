@@ -51,13 +51,24 @@ pub(crate) async fn run_worker(
     });
     let structured = call_tool(client, "worker_run", arguments).await?;
 
-    // Detached run: bounded polling of job_result before failing closed.
-    if status_of(&structured) == Some("running") {
+    // Detached run: any non-terminal status (running/queued/pending) means the
+    // run is still in flight, so poll job_result a bounded number of times
+    // before failing closed.
+    if !is_terminal(status_of(&structured)) {
         if let Some(job_id) = job_id_of(&structured) {
             return poll_detached(client, &job_id).await;
         }
     }
     Ok(map_worker_outcome(&structured))
+}
+
+/// Whether a `status` is a settled outcome. An absent or non-terminal status
+/// (e.g. `running`, `queued`, `pending`) is treated as still in flight.
+fn is_terminal(status: Option<&str>) -> bool {
+    matches!(
+        status,
+        Some("succeeded" | "failed" | "error" | "cancelled" | "timeout")
+    )
 }
 
 /// Poll `job_result` for a detached run up to [`MAX_DETACHED_POLLS`] times. If
@@ -66,7 +77,7 @@ async fn poll_detached(client: &HttpJekkoClient, job_id: &str) -> Result<JekkoRu
     for _ in 0..MAX_DETACHED_POLLS {
         tokio::time::sleep(DETACHED_POLL_DELAY).await;
         let structured = call_tool(client, "job_result", json!({ "job_id": job_id })).await?;
-        if status_of(&structured) != Some("running") {
+        if is_terminal(status_of(&structured)) {
             return Ok(map_worker_outcome(&structured));
         }
     }

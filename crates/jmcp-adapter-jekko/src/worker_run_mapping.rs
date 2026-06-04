@@ -83,7 +83,8 @@ pub(super) fn job_id_of(structured: &Value) -> Option<String> {
 /// - `artifacts` = one `kind:"file"` artifact per `report.file_changes` entry,
 ///   `reference` = path, `digest` = `after_sha256`.
 /// - `success` = `status == "succeeded"`.
-/// - `error` = joined `report.failures` when `status == "failed"`, else `None`.
+/// - `error` = joined non-empty `report.failures` regardless of status, else a
+///   generic message for a terminal-failure status, else `None`.
 pub fn map_worker_outcome(structured: &Value) -> JekkoRunOutcome {
     match worker_payload(structured) {
         WorkerPayload::Structured(worker) => map_structured_worker(worker),
@@ -120,13 +121,17 @@ fn map_structured_worker(worker: WorkerStructured) -> JekkoRunOutcome {
         })
         .collect();
 
-    let error = if status == "failed" {
-        let joined = worker.report.failures.join("; ");
-        Some(if joined.is_empty() {
-            "jekko worker_run failed".to_owned()
-        } else {
-            joined
-        })
+    let joined_failures = worker.report.failures.join("; ");
+    let is_terminal_failure = matches!(
+        status,
+        "failed" | "error" | "cancelled" | "canceled" | "timeout" | "aborted"
+    );
+    let error = if !joined_failures.is_empty() {
+        // Concrete failures are evidence regardless of the exact status string
+        // an evolving router emits; always surface them.
+        Some(joined_failures)
+    } else if is_terminal_failure {
+        Some("jekko worker_run failed".to_owned())
     } else {
         None
     };

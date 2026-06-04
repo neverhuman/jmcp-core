@@ -67,6 +67,38 @@ fn failed_run_without_failures_still_reports_error() {
 }
 
 #[test]
+fn error_status_with_failures_surfaces_joined_error() {
+    let structured = json!({
+        "job_id": "job-err",
+        "status": "error",
+        "report": {
+            "failures": ["router refused", "auth expired"]
+        }
+    });
+    let outcome = map_worker_outcome(&structured);
+    assert!(!outcome.success);
+    assert_eq!(
+        outcome.error.as_deref(),
+        Some("router refused; auth expired"),
+        "a terminal `error` status with failures must surface them, not just `failed`"
+    );
+}
+
+#[test]
+fn cancelled_status_with_failures_surfaces_joined_error() {
+    let structured = json!({
+        "job_id": "job-cancel",
+        "status": "cancelled",
+        "report": {
+            "failures": ["operator aborted"]
+        }
+    });
+    let outcome = map_worker_outcome(&structured);
+    assert!(!outcome.success);
+    assert_eq!(outcome.error.as_deref(), Some("operator aborted"));
+}
+
+#[test]
 fn running_status_is_not_success_and_has_no_error() {
     let structured = json!({
         "job_id": "job-running",
@@ -202,6 +234,30 @@ async fn detached_run_that_never_settles_fails_closed_after_bounded_polls() {
     let error = run_worker(&client, worker_request())
         .await
         .expect_err("a never-settling detached run must fail closed");
+
+    assert!(
+        error.to_string().contains("still running (detached)"),
+        "err: {error}"
+    );
+}
+
+#[tokio::test]
+async fn detached_run_stuck_queued_keeps_polling_then_fails_closed() {
+    // A router that reports a non-terminal `queued` status on the initial
+    // worker_run and on every job_result poll must be treated as still in
+    // flight: the call keeps polling and then fails closed with the detached
+    // message, never a settled error. If `queued` were mis-treated as terminal
+    // the polling loop would not be exercised and the bounded fail-closed path
+    // would not fire.
+    let base_url = always_router(
+        json!({ "status": "queued", "job_id": "job-queued" }),
+        1 + MAX_DETACHED_POLLS,
+    );
+    let client = client_for(&base_url);
+
+    let error = run_worker(&client, worker_request())
+        .await
+        .expect_err("a never-settling queued run must fail closed");
 
     assert!(
         error.to_string().contains("still running (detached)"),
