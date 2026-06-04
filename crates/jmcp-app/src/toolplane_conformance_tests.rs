@@ -16,7 +16,9 @@ use chrono::Utc;
 use jmcp_broker::{
     BrokerError, DiscoveredTool, McpCall, RuntimeHealth, RuntimeOutcome, ToolRuntime,
 };
-use jmcp_domain::{Evidence, MemoryProposal, MemoryProposalStatus, ToolCallRequest, ToolCallStatus};
+use jmcp_domain::{
+    Evidence, MemoryProposal, MemoryProposalStatus, ToolCallRequest, ToolCallStatus,
+};
 use jmcp_store::SqliteStore;
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -178,7 +180,11 @@ fn capabilities_refresh_invoke_completes_with_card_count() {
 #[test]
 fn ask_invoke_completes_through_router() {
     let state = test_state();
-    let observation = invoke(&state, "jmcp.ask", json!({ "question": "where is the broker?" }));
+    let observation = invoke(
+        &state,
+        "jmcp.ask",
+        json!({ "question": "where is the broker?" }),
+    );
     assert_eq!(observation.status, ToolCallStatus::Completed);
     assert_eq!(observation.output["operation"], "ask");
     assert!(observation
@@ -418,7 +424,10 @@ fn jeryu_system_snapshot_with_spy_transport_error_fails_runtime_unreachable() {
         observation.diagnostic_class.as_deref(),
         Some("runtime_not_wired")
     );
-    assert_eq!(observation.output["upstreamTool"], "jeryu.get_system_snapshot");
+    assert_eq!(
+        observation.output["upstreamTool"],
+        "jeryu.get_system_snapshot"
+    );
 }
 
 #[test]
@@ -551,7 +560,10 @@ fn dry_run_r0_capability_yields_dry_run_ready_without_runtime() {
     let runtime = SpyRuntime::ok(snapshot_outcome(json!({ "never": "returned" })));
     let state = test_state().with_runtime(runtime.clone());
     let observation = state
-        .dry_run_tool("jeryu.system.snapshot", request(json!({ "detail": "summary" })))
+        .dry_run_tool(
+            "jeryu.system.snapshot",
+            request(json!({ "detail": "summary" })),
+        )
         .unwrap();
     assert_eq!(observation.status, ToolCallStatus::DryRunReady);
     assert_eq!(observation.output["dryRun"], true);

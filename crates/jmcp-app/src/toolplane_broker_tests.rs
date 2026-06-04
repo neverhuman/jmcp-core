@@ -315,7 +315,10 @@ fn unreachable_mcp_runtime_records_failed_observation_not_synthetic_success() {
         Some("runtime_not_wired")
     );
     assert_eq!(observation.output["accepted"], false);
-    assert_eq!(observation.output["upstreamTool"], "jeryu.get_system_snapshot");
+    assert_eq!(
+        observation.output["upstreamTool"],
+        "jeryu.get_system_snapshot"
+    );
     assert!(observation
         .evidence
         .iter()
