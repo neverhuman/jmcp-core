@@ -1,0 +1,64 @@
+{
+  "score": 70,
+  "raw_score": 90,
+  "caps_applied": [
+    "fallback-soup-in-product-code"
+  ],
+  "decision": {
+    "status": "advisory",
+    "minimum_score": 85,
+    "passed": true,
+    "hard_findings": 1,
+    "soft_findings": 1
+  },
+  "findings": [
+    {
+      "severity": "medium",
+      "category": "shape",
+      "path": ".",
+      "problem": "`Code shape and semantic surface` scored 62 below the standard floor of 85",
+      "agent_fix": "split large or ambiguous authored code into smaller semantic modules with focused tests",
+      "evidence": [
+        "largest authored code file: crates/jmcp-app/src/microtasks.rs (474 LOC)",
+        "most code files stay under 300 LOC",
+        "copy-code advisory classes found: 16 (advisory only, no score impact)",
+        "fallback soup marker found"
+      ],
+      "check_id": "HLT-001-DEAD-MARKER:shape",
+      "hardness": "soft",
+      "confidence": 0.76,
+      "evidence_kind": "repository-scan",
+      "rerun_command": "just fast",
+      "fingerprint": "sha256:ede458d8f182c7ffcc78968930e9a42351166466234350c9bd8b6da4484fa731",
+      "rule_id": "HLT-001-DEAD-MARKER",
+      "tlr": "Entropy",
+      "lane": "fast",
+      "docs_url": "docs/audit-rubric.md#future-hostile-language-rule",
+      "owner": "tools"
+    },
+    {
+      "severity": "high",
+      "category": "vibe",
+      "path": "crates/jmcp-broker/src/mcp.rs",
+      "problem": "fallback soup detected in product code",
+      "agent_fix": "collapse fallback chains into explicit typed states with bounded retry policy, telemetry, and documented repair guidance",
+      "evidence": [
+        "crates/jmcp-broker/src/mcp.rs:287 let result = rpc.result.unwrap_or_default();"
+      ],
+      "check_id": "HLT-001-DEAD-MARKER:vibe",
+      "hardness": "hard",
+      "confidence": 0.88,
+      "evidence_kind": "repository-scan",
+      "rerun_command": "just fast",
+      "fingerprint": "sha256:3e61551556f9a707cbc0118efb4aa8404622cd631167fde75ccdfd6f46be0ad9",
+      "rule_id": "HLT-001-DEAD-MARKER",
+      "tlr": "Entropy",
+      "lane": "fast",
+      "docs_url": "docs/audit-rubric.md#future-hostile-language-rule",
+      "owner": "tools",
+      "line": 287
+    }
+  ],
+  "auditor_version": "1.6.0",
+  "schema_version": "1.9.0"
+}
