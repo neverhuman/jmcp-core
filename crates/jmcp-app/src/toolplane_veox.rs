@@ -20,18 +20,17 @@ const VEOX_RESULT_CANDIDATE_DIRS: &[&str] = &[
 
 pub(super) fn execute_veox_status() -> BrokerExecution {
     let root = Path::new(VEOX_ROOT);
-    let entries = std::fs::read_dir(root)
-        .map(|entries| {
-            entries
-                .filter_map(|entry| {
-                    entry
-                        .ok()
-                        .and_then(|entry| entry.file_name().into_string().ok())
-                })
-                .take(VEOX_STATUS_ENTRY_LIMIT)
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    let entries = match std::fs::read_dir(root) {
+        Ok(entries) => entries
+            .filter_map(|entry| {
+                entry
+                    .ok()
+                    .and_then(|entry| entry.file_name().into_string().ok())
+            })
+            .take(VEOX_STATUS_ENTRY_LIMIT)
+            .collect::<Vec<_>>(),
+        Err(_) => Vec::new(),
+    };
     BrokerExecution::completed(
         json!({
             "accepted": true,
@@ -72,14 +71,13 @@ pub(super) fn execute_veox_results() -> BrokerExecution {
 
 fn veox_result_candidate(root: &Path, relative: &str) -> Value {
     let path = root.join(relative);
-    let entries = std::fs::read_dir(&path)
-        .map(|entries| {
-            entries
-                .filter_map(|entry| entry.ok().and_then(veox_result_entry))
-                .take(VEOX_RESULT_ENTRY_LIMIT)
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    let entries = match std::fs::read_dir(&path) {
+        Ok(entries) => entries
+            .filter_map(|entry| entry.ok().and_then(veox_result_entry))
+            .take(VEOX_RESULT_ENTRY_LIMIT)
+            .collect::<Vec<_>>(),
+        Err(_) => Vec::new(),
+    };
     json!({
         "relativePath": relative,
         "available": path.exists(),

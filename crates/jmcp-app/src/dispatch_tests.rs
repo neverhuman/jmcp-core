@@ -9,7 +9,8 @@ use jmcp_domain::{
     AutonomousActionOverrides, Evidence, Lease, MicrotaskOverrides, WorkOrder, WorkOrderStatus,
 };
 use jmcp_store::SqliteStore;
-use serde_json::json;
+use serde_json::{json, Value};
+use uuid::Uuid;
 
 use crate::{AppState, DispatchReport, MicrotaskExecutor};
 
@@ -26,6 +27,7 @@ struct StubExecutor {
     holder: Option<&'static str>,
     outcome: Outcome,
     saw_valid_lease: Arc<AtomicBool>,
+    policy_audit_state: Option<AppState>,
 }
 
 impl StubExecutor {
@@ -34,7 +36,13 @@ impl StubExecutor {
             holder,
             outcome,
             saw_valid_lease: Arc::new(AtomicBool::new(false)),
+            policy_audit_state: None,
         }
+    }
+
+    fn expect_policy_audit_before_execute(mut self, state: AppState) -> Self {
+        self.policy_audit_state = Some(state);
+        self
     }
 }
 
@@ -53,6 +61,9 @@ impl MicrotaskExecutor for StubExecutor {
         lease
             .validate_for(work_order.id, holder)
             .map_err(|err| anyhow::anyhow!("invalid lease: {err:?}"))?;
+        if let Some(state) = &self.policy_audit_state {
+            assert_bounded_zyal_policy_allow(state, work_order.id);
+        }
         self.saw_valid_lease.store(true, Ordering::SeqCst);
         match self.outcome {
             Outcome::Evidence => Ok(vec![Evidence {
@@ -74,6 +85,49 @@ fn microtask_state(id: &str) -> (AppState, WorkOrder) {
     };
     let work_order = state.submit_microtask(id, overrides).unwrap();
     (state, work_order)
+}
+
+fn toolplane_records(state: &AppState, key: &str) -> Vec<Value> {
+    state.tool_calls().unwrap()[key].as_array().unwrap().clone()
+}
+
+fn assert_bounded_zyal_policy_allow(state: &AppState, work_order_id: Uuid) {
+    let work_order_id = work_order_id.to_string();
+    let plans = toolplane_records(state, "plans");
+    assert_eq!(plans.len(), 1);
+    assert_eq!(plans[0]["mode"], "invoke");
+    assert_eq!(plans[0]["status"], "completed");
+    assert_eq!(plans[0]["riskTier"], "r4");
+    assert_eq!(plans[0]["requiresApproval"], true);
+    assert_eq!(plans[0]["leaseRequired"], true);
+    assert_eq!(
+        plans[0]["idempotencyKey"],
+        format!("zyal-policy-allow:{work_order_id}")
+    );
+
+    let observations = toolplane_records(state, "observations");
+    assert_eq!(observations.len(), 1);
+    assert_eq!(observations[0]["status"], "completed");
+    assert_eq!(observations[0]["output"]["policyDecision"], "allow");
+    assert_eq!(
+        observations[0]["output"]["approvalSatisfiedBy"],
+        "jmcp.full_auto.bounded_policy"
+    );
+    assert_eq!(observations[0]["output"]["workOrderId"], work_order_id);
+    assert!(observations[0]["evidence"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["kind"] == "policy.allow"));
+
+    let escalations = toolplane_records(state, "escalations");
+    assert_eq!(escalations.len(), 1);
+    assert_eq!(escalations[0]["riskTier"], "r4");
+    assert_eq!(escalations[0]["requestedApproval"], false);
+    assert!(escalations[0]["reason"]
+        .as_str()
+        .unwrap()
+        .contains("jmcp.full_auto"));
 }
 
 #[tokio::test]
@@ -194,7 +248,8 @@ async fn dispatch_completes_bounded_full_auto_zyal_work_order() {
             AutonomousActionOverrides::default(),
         )
         .unwrap();
-    let executor = StubExecutor::new(Some("zyal"), Outcome::Evidence);
+    let executor = StubExecutor::new(Some("zyal"), Outcome::Evidence)
+        .expect_policy_audit_before_execute(state.clone());
 
     let report = state
         .dispatch_microtasks_once(&executor, Duration::minutes(5))
@@ -213,6 +268,14 @@ async fn dispatch_completes_bounded_full_auto_zyal_work_order() {
         state.work_order(work_order.id).unwrap().unwrap().status,
         WorkOrderStatus::Completed
     );
+    assert_bounded_zyal_policy_allow(&state, work_order.id);
+
+    let replay_report = state
+        .dispatch_microtasks_once(&executor, Duration::minutes(5))
+        .await
+        .unwrap();
+    assert_eq!(replay_report, DispatchReport::default());
+    assert_bounded_zyal_policy_allow(&state, work_order.id);
 }
 
 #[tokio::test]
@@ -247,6 +310,9 @@ async fn dispatch_ignores_user_submitted_zyal_work_order() {
         state.work_order(work_order.id).unwrap().unwrap().status,
         WorkOrderStatus::Submitted
     );
+    assert!(toolplane_records(&state, "plans").is_empty());
+    assert!(toolplane_records(&state, "observations").is_empty());
+    assert!(toolplane_records(&state, "escalations").is_empty());
 }
 
 #[tokio::test]

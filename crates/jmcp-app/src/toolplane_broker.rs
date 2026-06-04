@@ -383,13 +383,22 @@ fn invoke_runtime_blocking(
 }
 
 fn memory_query_from_input(input: &Value) -> Result<MemoryQuery, String> {
-    let mut query = serde_json::from_value::<MemoryQuery>(input.clone()).unwrap_or_default();
+    let mut query = match serde_json::from_value::<MemoryQuery>(input.clone()) {
+        Ok(query) => query,
+        Err(_) => MemoryQuery {
+            query: String::new(),
+            scope: None,
+            states: Vec::new(),
+            limit: None,
+        },
+    };
     if query.query.trim().is_empty() {
-        query.query = first_string(
+        if let Some(value) = first_string(
             input,
             &["query", "question", "objective", "subject", "title"],
-        )
-        .unwrap_or_default();
+        ) {
+            query.query = value;
+        }
     }
     if query.scope.is_none() {
         query.scope = first_string(input, &["scope"]);
