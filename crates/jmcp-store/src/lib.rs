@@ -2,7 +2,10 @@ mod migrations;
 mod projection;
 mod recording;
 mod replay;
+mod replay_projection;
+mod replay_rebuild;
 mod store_queries;
+mod store_records;
 
 #[cfg(test)]
 mod memory_tests;

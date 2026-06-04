@@ -1,10 +1,9 @@
 use chrono::Utc;
 use jmcp_domain::{
     AskKind, AskRequest, AskResponse, CapabilityCard, PlanDAG, PlanRequest, ProcessObservation,
-    SideEffectClass, ToolCallMode, ToolCallPlan, ToolCallRequest, ToolObservation,
+    ToolCallRequest,
 };
 use serde_json::{json, Value};
-use std::time::Duration;
 use uuid::Uuid;
 
 use crate::{AppError, AppResult, AppState};
@@ -13,6 +12,8 @@ mod broker;
 #[cfg(test)]
 #[path = "toolplane_broker_tests.rs"]
 mod broker_tests;
+#[path = "toolplane_calls.rs"]
+mod calls;
 #[cfg(test)]
 #[path = "toolplane_conformance_tests.rs"]
 mod conformance_tests;
@@ -28,6 +29,8 @@ mod memory;
 mod memory_tests;
 #[path = "toolplane_planner.rs"]
 mod planner;
+#[path = "toolplane_runtime.rs"]
+mod runtime;
 #[path = "toolplane_stream.rs"]
 mod stream;
 #[path = "toolplane_support.rs"]
@@ -35,58 +38,9 @@ mod support;
 #[path = "toolplane_veox.rs"]
 mod veox;
 use planner::build_plan_dag;
+pub(crate) use runtime::default_jeryu_mcp_runtime;
 use stream::{plan_stream_events_from_parts, tuple_events};
 use support::*;
-
-/// Environment variable holding the jeryu-mcp base URL.
-const JERYU_MCP_ADDR_ENV: &str = "JMCP_JERYU_MCP_ADDR";
-/// Loopback default when [`JERYU_MCP_ADDR_ENV`] is unset.
-const JERYU_MCP_ADDR_DEFAULT: &str = "http://127.0.0.1:9778";
-/// Environment variable holding the jeryu-mcp bearer token (never logged).
-const JERYU_MCP_BEARER_ENV: &str = "JMCP_JERYU_MCP_TOKEN";
-/// Protocol version the session-based jeryu-mcp dialect negotiates.
-const JERYU_MCP_PROTOCOL: &str = "2025-11-25";
-/// Bound connection establishment to keep black-holed MCP endpoints fail-closed.
-const JERYU_MCP_CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
-/// Bound the full request so broker calls cannot hang indefinitely.
-const JERYU_MCP_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
-
-/// The production MCP runtime for the loopback jeryu-mcp endpoint.
-///
-/// The base URL is read from `JMCP_JERYU_MCP_ADDR` (default
-/// `http://127.0.0.1:9778`); the bearer token is read at call time from
-/// `JMCP_JERYU_MCP_TOKEN` and is carried only as an `Authorization` header — it
-/// is never logged. Tests inject a canned runtime via [`AppState::with_runtime`]
-/// instead of touching this default.
-pub(crate) fn default_jeryu_mcp_runtime() -> jmcp_broker::McpRuntime {
-    let url = std::env::var(JERYU_MCP_ADDR_ENV)
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| JERYU_MCP_ADDR_DEFAULT.to_owned());
-    let endpoint = jmcp_broker::McpEndpoint {
-        name: "jeryu-mcp".to_owned(),
-        url,
-        requires_session: true,
-        protocol_version: JERYU_MCP_PROTOCOL.to_owned(),
-        bearer_env: Some(JERYU_MCP_BEARER_ENV.to_owned()),
-    };
-    let http = reqwest::Client::builder()
-        .connect_timeout(JERYU_MCP_CONNECT_TIMEOUT)
-        .timeout(JERYU_MCP_REQUEST_TIMEOUT)
-        .build()
-        .expect("jeryu-mcp http client configuration is valid");
-    let transport = std::sync::Arc::new(jmcp_broker::mcp::ReqwestTransport::new(
-        http,
-        endpoint.name.clone(),
-    ));
-    jmcp_broker::McpRuntime::new(endpoint, transport)
-}
-
-#[derive(Clone, Debug)]
-struct PlanAssociation {
-    plan_id: Uuid,
-    node_id: String,
-}
 
 impl AppState {
     pub fn list_capabilities(&self) -> AppResult<Vec<CapabilityCard>> {
@@ -112,22 +66,6 @@ impl AppState {
             store.record_capability_card(card)?;
         }
         Ok(cards)
-    }
-
-    pub fn dry_run_tool(
-        &self,
-        capability_id: &str,
-        request: ToolCallRequest,
-    ) -> AppResult<ToolObservation> {
-        self.broker_tool_call(capability_id, request, ToolCallMode::DryRun)
-    }
-
-    pub fn call_tool(
-        &self,
-        capability_id: &str,
-        request: ToolCallRequest,
-    ) -> AppResult<ToolObservation> {
-        self.broker_tool_call(capability_id, request, ToolCallMode::Invoke)
     }
 
     pub fn tool_calls(&self) -> AppResult<Value> {
@@ -237,129 +175,5 @@ impl AppState {
             .expect("store lock")
             .record_process_observation(observation)?;
         Ok(observation.clone())
-    }
-
-    fn broker_tool_call(
-        &self,
-        capability_id: &str,
-        request: ToolCallRequest,
-        mode: ToolCallMode,
-    ) -> AppResult<ToolObservation> {
-        self.broker_tool_call_with_plan(capability_id, request, mode, None)
-    }
-
-    fn broker_tool_call_with_plan(
-        &self,
-        capability_id: &str,
-        request: ToolCallRequest,
-        mode: ToolCallMode,
-        association: Option<PlanAssociation>,
-    ) -> AppResult<ToolObservation> {
-        let capability = self.find_capability(capability_id)?;
-        if mode == ToolCallMode::Invoke {
-            if let Some(observation) = self.prior_tool_observation_for_idempotency(
-                capability_id,
-                mode,
-                request.idempotency_key.as_deref(),
-            )? {
-                return Ok(observation);
-            }
-        }
-        let denied = mode == ToolCallMode::Invoke && !capability.risk_tier.auto_allowed();
-        let execution = match (mode, denied) {
-            (ToolCallMode::DryRun, _) => broker::BrokerExecution::dry_run(&capability),
-            (ToolCallMode::Invoke, true) => broker::BrokerExecution::denied(&capability),
-            (ToolCallMode::Invoke, false) => {
-                self.execute_tool_capability(&capability, request.input.clone())
-            }
-        };
-        let plan = ToolCallPlan {
-            id: Uuid::new_v4(),
-            capability_id: capability.id.clone(),
-            mode,
-            input: request.input.clone(),
-            risk_tier: capability.risk_tier,
-            requires_approval: capability.risk_tier.requires_approval_gate(),
-            lease_required: capability.risk_tier.requires_lease(),
-            replay_safe: mode == ToolCallMode::DryRun
-                || capability.side_effects == SideEffectClass::ReadOnly,
-            idempotency_key: request.idempotency_key,
-            plan_id: association.as_ref().map(|association| association.plan_id),
-            plan_node_id: association
-                .as_ref()
-                .map(|association| association.node_id.clone()),
-            status: execution.status,
-            created_at: Utc::now(),
-        };
-        let mut output = execution.output;
-        if let Some(reason) = request.reason {
-            output["requestReason"] = json!(reason);
-        }
-        let mut observation_evidence = vec![evidence(
-            "capability.card",
-            &format!("jmcp://capability/{}", capability.id),
-        )];
-        observation_evidence.extend(execution.evidence);
-        let observation = ToolObservation {
-            id: Uuid::new_v4(),
-            call_id: plan.id,
-            capability_id: capability.id.clone(),
-            mode,
-            status: execution.status,
-            output,
-            evidence: observation_evidence,
-            redacted: execution.redacted,
-            replay_safe: plan.replay_safe,
-            diagnostic_class: execution.diagnostic_class,
-            plan_id: plan.plan_id,
-            plan_node_id: plan.plan_node_id.clone(),
-            observed_at: Utc::now(),
-        };
-        let store = self.store.lock().expect("store lock");
-        store.record_tool_call_plan(&plan)?;
-        store.record_tool_observation(&observation)?;
-        if denied {
-            store.record_escalation_packet(&escalation_for(
-                capability.risk_tier,
-                "Tool invocation denied by broker policy",
-                format!("{} requires approval before invocation", capability.id),
-            ))?;
-        }
-        Ok(observation)
-    }
-
-    fn prior_tool_observation_for_idempotency(
-        &self,
-        capability_id: &str,
-        mode: ToolCallMode,
-        idempotency_key: Option<&str>,
-    ) -> AppResult<Option<ToolObservation>> {
-        let Some(idempotency_key) = idempotency_key.filter(|key| !key.is_empty()) else {
-            return Ok(None);
-        };
-        let store = self.store.lock().expect("store lock");
-        let plans = store.list_tool_call_plans()?;
-        let observations = store.list_tool_observations()?;
-        for plan in plans {
-            if plan.capability_id == capability_id
-                && plan.mode == mode
-                && plan.idempotency_key.as_deref() == Some(idempotency_key)
-            {
-                if let Some(observation) = observations
-                    .iter()
-                    .find(|observation| observation.call_id == plan.id)
-                {
-                    return Ok(Some(observation.clone()));
-                }
-            }
-        }
-        Ok(None)
-    }
-
-    fn find_capability(&self, capability_id: &str) -> AppResult<CapabilityCard> {
-        self.list_capabilities()?
-            .into_iter()
-            .find(|card| card.id == capability_id)
-            .ok_or_else(|| AppError::State(format!("unknown capability: {capability_id}")))
     }
 }

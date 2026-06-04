@@ -7,8 +7,8 @@ use uuid::Uuid;
 
 use crate::{AppError, AppResult, AppState};
 
+use super::calls::PlanAssociation;
 use super::support::{escalation_for, evidence};
-use super::PlanAssociation;
 
 impl AppState {
     pub fn execute_plan(&self, id: Uuid) -> AppResult<PlanDAG> {

@@ -13,6 +13,7 @@ mod routes_runtime;
 mod routes_toolplane;
 mod universe;
 mod universe_helpers;
+mod universe_scoring;
 
 #[cfg(test)]
 mod tests;

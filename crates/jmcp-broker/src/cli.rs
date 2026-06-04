@@ -11,17 +11,20 @@
 //! Production uses [`TokioCliExec`], which spawns the command under a
 //! configurable timeout via `tokio::process`.
 
-use crate::{
-    BrokerError, DiscoveredTool, McpCall, Result, RuntimeHealth, RuntimeOutcome, ToolRuntime,
-};
+use crate::Result;
 use async_trait::async_trait;
-use chrono::Utc;
-use jmcp_domain::Evidence;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
+
+#[path = "cli_exec.rs"]
+mod exec;
+#[path = "cli_runtime.rs"]
+mod runtime;
+
+pub use exec::TokioCliExec;
 
 /// A single CLI invocation request handed to a [`CliExec`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -161,219 +164,10 @@ impl CliRuntime {
         &self.spec
     }
 
-    /// Read the `arguments` of a [`McpCall`] into an ordered argument vector.
-    ///
-    /// Two shapes are accepted, both fail-closed when malformed:
-    /// * `{ "args": ["audit", "."] }` — an explicit ordered array of strings.
-    /// * `[]` arguments — runs the program with no arguments.
-    ///
-    /// A non-array `args`, or a non-string element, is a typed
-    /// [`BrokerError::Process`] so a caller cannot smuggle a non-string token
-    /// past the argument contract.
-    fn args_from_call(&self, call: &McpCall) -> Result<Vec<String>> {
-        let raw = match call.arguments.get("args") {
-            None => return Ok(Vec::new()),
-            Some(value) => value,
-        };
-        let array = raw.as_array().ok_or_else(|| BrokerError::Process {
-            tool: self.spec.tool.clone(),
-            detail: "call arguments.args must be a JSON array of strings".to_owned(),
-        })?;
-        let mut args = Vec::with_capacity(array.len());
-        for element in array {
-            let token = element.as_str().ok_or_else(|| BrokerError::Process {
-                tool: self.spec.tool.clone(),
-                detail: "each entry in arguments.args must be a string".to_owned(),
-            })?;
-            args.push(token.to_owned());
-        }
-        Ok(args)
-    }
-
     /// Run the configured tool with `args`, enforce a zero exit, and build the
     /// digest-bearing [`RuntimeOutcome`].
-    pub async fn run_args(&self, args: Vec<String>) -> Result<RuntimeOutcome> {
-        let invocation = self.spec.invocation(args);
-        let output = self.exec.run(invocation).await?;
-        let digest = output.digest();
-        if !output.success() {
-            return Err(BrokerError::NonZeroExit {
-                tool: self.spec.tool.clone(),
-                status: output.status_code(),
-                stderr: trim_stream(&output.stderr),
-            });
-        }
-        Ok(self.outcome_from_output(&output, digest))
-    }
-
-    /// Map a successful [`CliOutput`] into a [`RuntimeOutcome`].
-    fn outcome_from_output(&self, output: &CliOutput, digest: String) -> RuntimeOutcome {
-        let evidence = vec![Evidence {
-            kind: format!("cli.{}.digest", self.spec.tool),
-            uri: format!("sha256:{digest}"),
-            captured_at: Utc::now(),
-        }];
-        RuntimeOutcome {
-            output: serde_json::json!({
-                "tool": self.spec.tool,
-                "status": output.status_code(),
-                "stdout": String::from_utf8_lossy(&output.stdout),
-                "stderr": String::from_utf8_lossy(&output.stderr),
-            }),
-            evidence,
-            redacted: false,
-            diagnostic_class: None,
-        }
-    }
-}
-
-#[async_trait]
-impl ToolRuntime for CliRuntime {
-    fn kind(&self) -> &str {
-        "cli"
-    }
-
-    async fn discover(&self) -> Result<Vec<DiscoveredTool>> {
-        Ok(vec![DiscoveredTool {
-            name: self.spec.tool.clone(),
-            description: format!(
-                "local CLI tool {} run as a bounded subprocess",
-                self.spec.program.display()
-            ),
-            input_schema: serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "args": {
-                        "type": "array",
-                        "items": { "type": "string" },
-                        "description": "ordered command-line arguments"
-                    }
-                }
-            }),
-            read_only: false,
-        }])
-    }
-
-    async fn health(&self) -> Result<RuntimeHealth> {
-        // Liveness is a contract check, not a process run: a configured program
-        // with a non-empty path and a positive timeout is the runnable state.
-        let runnable = !self.spec.program.as_os_str().is_empty() && !self.spec.timeout.is_zero();
-        if !runnable {
-            return Err(BrokerError::Process {
-                tool: self.spec.tool.clone(),
-                detail: "cli spec has an empty program path or a zero timeout".to_owned(),
-            });
-        }
-        Ok(RuntimeHealth {
-            reachable: true,
-            kind: self.kind().to_owned(),
-            detail: format!(
-                "cli tool {} is configured (program {}, timeout {}s)",
-                self.spec.tool,
-                self.spec.program.display(),
-                self.spec.timeout.as_secs()
-            ),
-        })
-    }
-
-    async fn dry_run(&self, call: McpCall) -> Result<RuntimeOutcome> {
-        // A subprocess CLI tool has no provider-side dry-run negotiation; the
-        // runtime treats dry_run as invoke so callers reading `output` see the
-        // captured streams the process actually produced.
-        self.invoke(call).await
-    }
-
-    async fn invoke(&self, call: McpCall) -> Result<RuntimeOutcome> {
-        let args = self.args_from_call(&call)?;
-        self.run_args(args).await
-    }
-}
-
-/// Trim a captured byte stream into a lossy, bounded string for error messages.
-fn trim_stream(stream: &[u8]) -> String {
-    const MAX: usize = 512;
-    let text = String::from_utf8_lossy(stream);
-    let trimmed = text.trim();
-    if trimmed.len() <= MAX {
-        trimmed.to_owned()
-    } else {
-        // Truncate on a UTF-8 char boundary: stderr whose byte MAX lands inside
-        // a multi-byte char (incl. the U+FFFD replacement char) would panic.
-        let end = (0..=MAX)
-            .rev()
-            .find(|&i| trimmed.is_char_boundary(i))
-            .unwrap_or(0);
-        format!("{}…", &trimmed[..end])
-    }
-}
-
-#[cfg(test)]
-mod trim_stream_tests {
-    use super::trim_stream;
-
-    #[test]
-    fn truncates_on_a_char_boundary_without_panicking() {
-        let mut bytes = vec![b'a'; 511];
-        bytes.extend("€€€€".as_bytes()); // byte 512 lands inside the first '€'
-        let out = trim_stream(&bytes); // must not panic on a non-boundary slice
-        assert!(out.ends_with('…'));
-        assert!(out.trim_end_matches('…').len() <= 512);
-    }
-}
-
-/// Production [`CliExec`] over `tokio::process`.
-///
-/// Spawns the configured program with piped stdout/stderr under the
-/// invocation's timeout. A spawn refusal, a non-collectable output, or a
-/// timeout maps to [`BrokerError::Process`]; the bounded wait guarantees the
-/// runtime cannot block indefinitely on a wedged child.
-pub struct TokioCliExec;
-
-#[async_trait]
-impl CliExec for TokioCliExec {
-    async fn run(&self, invocation: CliInvocation) -> Result<CliOutput> {
-        let tool = invocation
-            .program
-            .file_name()
-            .and_then(|name| name.to_str())
-            .map(str::to_owned)
-            .unwrap_or_else(|| invocation.program.display().to_string());
-
-        let mut command = tokio::process::Command::new(&invocation.program);
-        command
-            .args(&invocation.args)
-            .current_dir(&invocation.working_dir)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped());
-        for (key, value) in &invocation.env {
-            command.env(key, value);
-        }
-
-        let collected = tokio::time::timeout(invocation.timeout, command.output()).await;
-        let output = match collected {
-            Err(_) => {
-                return Err(BrokerError::Process {
-                    tool,
-                    detail: format!(
-                        "process exceeded the {}s timeout budget",
-                        invocation.timeout.as_secs()
-                    ),
-                });
-            }
-            Ok(Err(spawn_error)) => {
-                return Err(BrokerError::Process {
-                    tool,
-                    detail: format!("failed to spawn process: {spawn_error}"),
-                });
-            }
-            Ok(Ok(output)) => output,
-        };
-
-        Ok(CliOutput {
-            status: output.status.code(),
-            stdout: output.stdout,
-            stderr: output.stderr,
-        })
+    /// See the implementation in `cli_runtime.rs`.
+    pub async fn run_args(&self, args: Vec<String>) -> Result<crate::RuntimeOutcome> {
+        runtime::run_args(self, args).await
     }
 }

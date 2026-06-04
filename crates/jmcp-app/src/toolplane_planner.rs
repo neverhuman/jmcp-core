@@ -8,11 +8,16 @@ use uuid::Uuid;
 
 use crate::{AppError, AppResult};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct CapabilityChoice {
-    id: &'static str,
-    title: &'static str,
-}
+#[path = "toolplane_planner_select.rs"]
+mod select;
+
+#[cfg(test)]
+#[path = "toolplane_planner_tests.rs"]
+mod tests;
+
+use select::{
+    capability_risk, objective_risk, select_capabilities, select_for_step, CapabilityChoice,
+};
 
 pub(super) fn build_plan_dag(
     request: PlanRequest,
@@ -191,256 +196,10 @@ fn linear_edges(len: usize) -> Vec<PlanEdge> {
         .collect()
 }
 
-fn select_capabilities(objective: &str) -> Vec<CapabilityChoice> {
-    let lower = objective.to_lowercase();
-    if is_mutation(&lower) {
-        return vec![
-            choice("jmcp.memory.query", "Query JMCP memory context"),
-            choice("jankurai.proof.audit", "Run Jankurai proof audit"),
-            choice(mutation_capability(&lower), "Hold mutation for approval"),
-        ];
-    }
-    if is_standards(&lower) {
-        let mut choices = vec![
-            choice("jankurai.proof.audit", "Run Jankurai proof audit"),
-            choice("jmcp.memory.query", "Query JMCP memory context"),
-        ];
-        if has_ci_context(&lower) {
-            choices.push(choice("jeryu.ci.evidence", "Fetch Jeryu CI evidence"));
-        }
-        return choices;
-    }
-    if is_synthesis(&lower) {
-        return vec![
-            choice("jmcp.memory.query", "Query JMCP memory context"),
-            choice("jekko.reason", "Synthesize with Jekko"),
-            choice("zyal.run", "Escalate through approval-gated ZYAL"),
-        ];
-    }
-    if is_code_or_repo(&lower) {
-        let mut choices = vec![
-            choice("jmcp.memory.query", "Query JMCP memory context"),
-            choice("jeryu.codegraph.query", "Query Jeryu codegraph"),
-            choice("jankurai.proof.audit", "Run Jankurai proof audit"),
-        ];
-        if needs_deep_reasoning(&lower) {
-            choices.push(choice("jekko.reason", "Synthesize with Jekko"));
-        }
-        return choices;
-    }
-    vec![choice("jmcp.memory.query", "Query JMCP memory context")]
-}
-
-fn select_for_step(step: &str, choices: &[CapabilityChoice]) -> Option<CapabilityChoice> {
-    let lower = step.to_lowercase();
-    let id = if lower.contains("memory") || lower.contains("context") {
-        "jmcp.memory.query"
-    } else if lower.contains("codegraph") || lower.contains("jeryu") || lower.contains("symbol") {
-        "jeryu.codegraph.query"
-    } else if lower.contains("ci") || lower.contains("check") || lower.contains("workflow") {
-        "jeryu.ci.evidence"
-    } else if lower.contains("proof") || lower.contains("audit") || lower.contains("standard") {
-        "jankurai.proof.audit"
-    } else if lower.contains("jekko") || lower.contains("reason") || lower.contains("synth") {
-        "jekko.reason"
-    } else if lower.contains("zyal")
-        || lower.contains("deploy")
-        || lower.contains("mutat")
-        || lower.contains("write")
-    {
-        "zyal.run"
-    } else if lower.contains("jailgun") {
-        "jailgun.run"
-    } else {
-        return None;
-    };
-    choices.iter().find(|choice| choice.id == id).copied()
-}
-
-fn capability_risk(id: &str, capabilities: &[CapabilityCard], base_risk: RiskTier) -> RiskTier {
-    capabilities
-        .iter()
-        .find(|card| card.id == id)
-        .map(|card| card.risk_tier)
-        .unwrap_or(base_risk)
-}
-
-fn objective_risk(objective: &str, base_risk: RiskTier) -> RiskTier {
-    if is_mutation(&objective.to_lowercase()) {
-        RiskTier::R4
-    } else {
-        base_risk
-    }
-}
-
-fn choice(id: &'static str, title: &'static str) -> CapabilityChoice {
-    CapabilityChoice { id, title }
-}
-
-fn is_mutation(lower: &str) -> bool {
-    lower.contains("deploy")
-        || lower.contains("repo-write")
-        || lower.contains("repo write")
-        || lower.contains("write to repo")
-        || lower.contains("mutat")
-        || lower.contains("publish")
-}
-
-fn is_standards(lower: &str) -> bool {
-    lower.contains("standard")
-        || lower.contains("proof")
-        || lower.contains("audit")
-        || lower.contains("jankurai")
-        || lower.contains("contract")
-        || lower.contains("security")
-        || lower.contains("compliance")
-        || has_ci_context(lower)
-}
-
-fn is_synthesis(lower: &str) -> bool {
-    lower.contains("synthesis")
-        || lower.contains("synthesize")
-        || lower.contains("strategy")
-        || lower.contains("reason across")
-        || lower.contains("compare approaches")
-}
-
-fn is_code_or_repo(lower: &str) -> bool {
-    lower.contains("code")
-        || lower.contains("repo")
-        || lower.contains("crate")
-        || lower.contains("module")
-        || lower.contains("function")
-        || lower.contains("symbol")
-        || lower.contains("rust")
-}
-
-fn has_ci_context(lower: &str) -> bool {
-    lower.contains(" ci")
-        || lower.contains("ci ")
-        || lower.contains("github action")
-        || lower.contains("workflow")
-        || lower.contains("check")
-        || lower.contains("test")
-        || lower.contains("build")
-}
-
-fn needs_deep_reasoning(lower: &str) -> bool {
-    lower.contains("architecture")
-        || lower.contains("design")
-        || lower.contains("synthesize")
-        || lower.contains("reason")
-}
-
-fn mutation_capability(lower: &str) -> &'static str {
-    if lower.contains("jailgun") {
-        "jailgun.run"
-    } else {
-        "zyal.run"
-    }
-}
-
 fn evidence(kind: &str, uri: &str, captured_at: DateTime<Utc>) -> Evidence {
     Evidence {
         kind: kind.to_owned(),
         uri: uri.to_owned(),
         captured_at,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::toolplane::support::builtin_capabilities;
-
-    fn plan(objective: &str, steps: Vec<&str>) -> PlanDAG {
-        build_plan_dag(
-            PlanRequest {
-                title: String::new(),
-                objective: objective.to_owned(),
-                steps: steps.into_iter().map(str::to_owned).collect(),
-                risk_tier: None,
-            },
-            &builtin_capabilities(),
-        )
-        .unwrap()
-    }
-
-    fn capability_ids(plan: &PlanDAG) -> Vec<&str> {
-        plan.nodes
-            .iter()
-            .filter_map(|node| node.capability_id.as_deref())
-            .collect()
-    }
-
-    #[test]
-    fn code_repo_objective_preserves_steps_and_appends_required_capabilities() {
-        let plan = plan(
-            "Trace repo code ownership for dispatch",
-            vec!["Collect context", "Ask Jeryu codegraph"],
-        );
-
-        assert_eq!(plan.nodes[0].title, "Collect context");
-        assert_eq!(plan.nodes[1].title, "Ask Jeryu codegraph");
-        assert_eq!(
-            capability_ids(&plan),
-            vec![
-                "jmcp.memory.query",
-                "jeryu.codegraph.query",
-                "jankurai.proof.audit"
-            ]
-        );
-        assert!(plan
-            .nodes
-            .iter()
-            .all(|node| node.status == PlanStepStatus::Ready));
-    }
-
-    #[test]
-    fn standards_ci_objective_includes_ci_evidence() {
-        let plan = plan(
-            "Apply Jankurai standards to GitHub CI test failures",
-            Vec::new(),
-        );
-
-        assert_eq!(
-            capability_ids(&plan),
-            vec![
-                "jankurai.proof.audit",
-                "jmcp.memory.query",
-                "jeryu.ci.evidence"
-            ]
-        );
-        assert_eq!(plan.nodes[2].risk_tier, RiskTier::R0);
-    }
-
-    #[test]
-    fn synthesis_keeps_zyal_as_blocked_escalation() {
-        let plan = plan("Synthesize a release strategy across evidence", Vec::new());
-
-        assert_eq!(
-            capability_ids(&plan),
-            vec!["jmcp.memory.query", "jekko.reason", "zyal.run"]
-        );
-        let zyal = plan.nodes.last().unwrap();
-        assert_eq!(zyal.capability_id.as_deref(), Some("zyal.run"));
-        assert_eq!(zyal.risk_tier, RiskTier::R4);
-        assert_eq!(zyal.status, PlanStepStatus::Blocked);
-        assert!(zyal.requires_approval);
-        assert_eq!(plan.risk_tier, RiskTier::R4);
-    }
-
-    #[test]
-    fn mutation_objective_blocks_only_mutation_node() {
-        let plan = plan("Deploy a repo-write mutation after proof", Vec::new());
-
-        assert_eq!(
-            capability_ids(&plan),
-            vec!["jmcp.memory.query", "jankurai.proof.audit", "zyal.run"]
-        );
-        assert_eq!(plan.nodes[0].status, PlanStepStatus::Ready);
-        assert_eq!(plan.nodes[1].status, PlanStepStatus::Ready);
-        assert_eq!(plan.nodes[2].status, PlanStepStatus::Blocked);
-        assert!(plan.nodes[2].requires_approval);
     }
 }

@@ -18,6 +18,7 @@ use jmcp_broker::{
 };
 use jmcp_domain::{
     Evidence, MemoryProposal, MemoryProposalStatus, ToolCallRequest, ToolCallStatus,
+    ToolObservation,
 };
 use jmcp_store::SqliteStore;
 use serde_json::json;

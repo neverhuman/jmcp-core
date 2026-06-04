@@ -1,14 +1,22 @@
-use jmcp_broker::{BrokerError, JankuraiAudit, McpCall, RuntimeOutcome};
-use jmcp_domain::{
-    AskKind, AskRequest, CapabilityCard, Evidence, MemoryQuery, PlanRequest, ToolCallStatus,
-};
+use jmcp_broker::RuntimeOutcome;
+use jmcp_domain::{AskKind, AskRequest, CapabilityCard, Evidence, PlanRequest, ToolCallStatus};
 use serde_json::{json, Value};
-use std::path::Path;
 
 use crate::AppState;
 
 use super::support::{dry_run_output, evidence};
 use super::veox::{execute_veox_results, execute_veox_status};
+
+#[path = "toolplane_broker_jankurai.rs"]
+mod jankurai_report;
+#[path = "toolplane_broker_runtime.rs"]
+mod runtime;
+#[path = "toolplane_broker_support.rs"]
+mod support;
+
+use jankurai_report::execute_jankurai_report;
+use runtime::{execute_mcp_capability, mcp_upstream_tool, runtime_not_wired};
+use support::{invalid_input, memory_query_from_input, provider_error};
 
 pub(super) struct BrokerExecution {
     pub(super) status: ToolCallStatus,
@@ -117,38 +125,9 @@ impl AppState {
                 execute_jankurai_report(capability)
             }
             id => match mcp_upstream_tool(id) {
-                Some(tool) => self.execute_mcp_capability(capability, tool, input),
+                Some(tool) => execute_mcp_capability(self, capability, tool, input),
                 None => runtime_not_wired(capability),
             },
-        }
-    }
-
-    /// Drive an external MCP-runtime capability: build an [`McpCall`] from the
-    /// capability's upstream tool and the call input, invoke the injected
-    /// runtime, and map the outcome into the internal `BrokerExecution` shape. A
-    /// transport/JSON-RPC failure becomes a `Failed` observation with a concrete
-    /// `runtime_unreachable` diagnostic — never synthetic success, never
-    /// `runtime_not_wired`.
-    fn execute_mcp_capability(
-        &self,
-        capability: &CapabilityCard,
-        upstream_tool: &str,
-        input: Value,
-    ) -> BrokerExecution {
-        let arguments = if input.is_object() || input.is_null() {
-            input
-        } else {
-            json!({ "value": input })
-        };
-        let call = McpCall::new(upstream_tool, arguments);
-        let runtime = self.runtime.clone();
-        // The store mutex is not held here (the caller computes the execution
-        // before re-locking to persist), so it is safe to drive the async
-        // runtime to completion on a dedicated current-thread executor without
-        // entangling the ambient request runtime.
-        match invoke_runtime_blocking(runtime, call) {
-            Ok(outcome) => BrokerExecution::from_runtime_outcome(&capability.id, outcome),
-            Err(err) => runtime_unreachable(capability, upstream_tool, &err),
         }
     }
 
@@ -248,207 +227,4 @@ impl AppState {
             Err(err) => provider_error("ask", err),
         }
     }
-}
-
-fn execute_jankurai_report(capability: &CapabilityCard) -> BrokerExecution {
-    let report_path = Path::new("target/jankurai/repo-score.json");
-    let bytes = match std::fs::read(report_path) {
-        Ok(bytes) => bytes,
-        Err(err) => {
-            return BrokerExecution::failed(
-                "artifact_missing",
-                json!({
-                    "accepted": false,
-                    "operation": capability.id,
-                    "report": report_path.display().to_string(),
-                    "reason": format!("Jankurai report artifact is unavailable: {err}"),
-                }),
-                vec![evidence(
-                    "jankurai.report.missing",
-                    "jmcp://jankurai/report",
-                )],
-            );
-        }
-    };
-    match JankuraiAudit::from_report_bytes(&report_path.display().to_string(), &bytes) {
-        Ok(audit) => BrokerExecution::completed(
-            json!({
-                "accepted": true,
-                "operation": capability.id,
-                "report": report_path.display().to_string(),
-                "score": audit.score,
-                "rawScore": audit.raw_score,
-                "capCount": audit.cap_count(),
-                "findingCount": audit.findings.len(),
-                "hardFinding": audit.has_hard_finding(),
-                "decision": audit.decision,
-            }),
-            vec![evidence("jankurai.report", "jmcp://jankurai/report")],
-        ),
-        Err(err) => BrokerExecution::failed(
-            "artifact_malformed",
-            json!({
-                "accepted": false,
-                "operation": capability.id,
-                "report": report_path.display().to_string(),
-                "reason": err.to_string(),
-            }),
-            vec![evidence(
-                "jankurai.report.malformed",
-                "jmcp://jankurai/report",
-            )],
-        ),
-    }
-}
-
-fn runtime_not_wired(capability: &CapabilityCard) -> BrokerExecution {
-    BrokerExecution::failed(
-        "runtime_not_wired",
-        json!({
-            "accepted": false,
-            "operation": capability.id,
-            "provider": capability.provider,
-            "transport": capability.transport,
-            "reason": "no approved read-only runtime is wired for this capability yet",
-        }),
-        vec![evidence(
-            "broker.runtime.missing",
-            &format!("jmcp://capability/{}/runtime", capability.id),
-        )],
-    )
-}
-
-/// Resolve a JMCP capability id to the upstream jeryu-mcp wire tool it brokers,
-/// or `None` when the capability has no MCP runtime mapping (and so still falls
-/// through to [`runtime_not_wired`]).
-fn mcp_upstream_tool(capability_id: &str) -> Option<&'static str> {
-    match capability_id {
-        "jeryu.system.snapshot" => Some("jeryu.get_system_snapshot"),
-        _ => None,
-    }
-}
-
-/// An MCP runtime that could not be reached, timed out, returned a non-success
-/// HTTP status, or answered with a JSON-RPC error. This is a concrete failure —
-/// not synthetic success and not `runtime_not_wired`.
-fn runtime_unreachable(
-    capability: &CapabilityCard,
-    upstream_tool: &str,
-    err: &BrokerError,
-) -> BrokerExecution {
-    BrokerExecution::failed(
-        "runtime_unreachable",
-        json!({
-            "accepted": false,
-            "operation": capability.id,
-            "provider": capability.provider,
-            "transport": capability.transport,
-            "upstreamTool": upstream_tool,
-            "reason": err.to_string(),
-        }),
-        vec![evidence(
-            "broker.runtime.unreachable",
-            &format!("jmcp://capability/{}/runtime", capability.id),
-        )],
-    )
-}
-
-/// Drive the async [`jmcp_broker::ToolRuntime::invoke`] to completion from a
-/// synchronous broker call. The future runs on a dedicated current-thread
-/// executor inside its own thread so it neither requires nor disturbs the
-/// ambient request runtime, and the store mutex is never held across it (the
-/// caller persists only after this returns).
-fn invoke_runtime_blocking(
-    runtime: std::sync::Arc<dyn jmcp_broker::ToolRuntime>,
-    call: McpCall,
-) -> jmcp_broker::Result<RuntimeOutcome> {
-    std::thread::scope(|scope| {
-        scope
-            .spawn(move || {
-                let executor = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .map_err(|err| BrokerError::Transport {
-                        endpoint: "mcp-runtime".to_owned(),
-                        detail: format!("failed to start broker runtime executor: {err}"),
-                    })?;
-                executor.block_on(runtime.invoke(call))
-            })
-            .join()
-            .map_err(|_| BrokerError::Transport {
-                endpoint: "mcp-runtime".to_owned(),
-                detail: "broker runtime executor thread panicked".to_owned(),
-            })?
-    })
-}
-
-fn memory_query_from_input(input: &Value) -> Result<MemoryQuery, String> {
-    let mut query = match serde_json::from_value::<MemoryQuery>(input.clone()) {
-        Ok(query) => query,
-        Err(_) => MemoryQuery {
-            query: String::new(),
-            scope: None,
-            states: Vec::new(),
-            limit: None,
-        },
-    };
-    if query.query.trim().is_empty() {
-        if let Some(value) = first_string(
-            input,
-            &["query", "question", "objective", "subject", "title"],
-        ) {
-            query.query = value;
-        }
-    }
-    if query.scope.is_none() {
-        query.scope = first_string(input, &["scope"]);
-    }
-    if query.limit.is_none() {
-        query.limit = input
-            .get("limit")
-            .and_then(|value| value.as_u64())
-            .and_then(|value| usize::try_from(value).ok());
-    }
-    query.query = query.query.trim().to_owned();
-    if query.query.is_empty() {
-        return Err(
-            "memory query requires query, question, objective, subject, or title".to_owned(),
-        );
-    }
-    Ok(query)
-}
-
-fn first_string(input: &Value, keys: &[&str]) -> Option<String> {
-    keys.iter().find_map(|key| {
-        input
-            .get(*key)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(ToOwned::to_owned)
-    })
-}
-
-fn invalid_input(operation: &str, message: String) -> BrokerExecution {
-    BrokerExecution::failed(
-        "invalid_input",
-        json!({
-            "accepted": false,
-            "operation": operation,
-            "reason": message,
-        }),
-        vec![evidence("broker.invalid_input", "jmcp://broker/input")],
-    )
-}
-
-fn provider_error(operation: &str, err: impl std::fmt::Display) -> BrokerExecution {
-    BrokerExecution::failed(
-        "provider_error",
-        json!({
-            "accepted": false,
-            "operation": operation,
-            "reason": err.to_string(),
-        }),
-        vec![evidence("broker.provider_error", "jmcp://broker/provider")],
-    )
 }

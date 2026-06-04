@@ -61,7 +61,7 @@ fn round_trip(frame: JituxFrame, expected_type: &str) {
     assert!(value.get("frameId").is_some());
     assert!(value.get("emittedAt").is_some());
 
-    let decoded: JituxFrame = serde_json::from_value(value).unwrap();
+    let decoded = validate_jitux_frame_contract(&value).unwrap();
     assert_eq!(decoded, frame);
 }
 
@@ -215,6 +215,35 @@ fn jitux_action_rejects_obvious_secret_material() {
         action.validate_no_secret_material(),
         Err(JituxValidationError::SecretMaterial)
     );
+}
+
+#[test]
+fn jitux_contract_validator_rejects_invalid_frame_shape() {
+    let frame = JituxFrame::PaneUpsert {
+        base: base(1),
+        pane: pane("pane:queue", PaneStatus::Predicted, CardLod::Ghost),
+    };
+
+    let mut missing_base = serde_json::to_value(&frame).unwrap();
+    missing_base.as_object_mut().unwrap().remove("sessionId");
+    assert!(matches!(
+        validate_jitux_frame_contract(&missing_base),
+        Err(JituxValidationError::Contract(message)) if message.contains("sessionId")
+    ));
+
+    let mut empty_title = serde_json::to_value(&frame).unwrap();
+    empty_title["pane"]["title"] = serde_json::json!("");
+    assert!(matches!(
+        validate_jitux_frame_contract(&empty_title),
+        Err(JituxValidationError::Contract(message)) if message.contains("pane.title")
+    ));
+
+    let mut bad_confidence = serde_json::to_value(&frame).unwrap();
+    bad_confidence["pane"]["confidence"] = serde_json::json!(1.5);
+    assert!(matches!(
+        validate_jitux_frame_contract(&bad_confidence),
+        Err(JituxValidationError::Contract(message)) if message.contains("pane.confidence")
+    ));
 }
 
 #[test]

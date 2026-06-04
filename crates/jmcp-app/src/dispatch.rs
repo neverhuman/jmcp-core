@@ -14,16 +14,20 @@
 //! auto-run something meant for a human gate.
 
 use async_trait::async_trait;
-use chrono::{Duration, Utc};
-use serde_json::{json, Value};
+use chrono::Duration;
+use serde_json::Value;
 use uuid::Uuid;
 
-use jmcp_domain::{
-    EscalationPacket, Evidence, Lease, MicrotaskOverrides, RiskTier, ToolCallMode, ToolCallPlan,
-    ToolCallStatus, ToolObservation, WorkOrder, WorkOrderStatus,
-};
+use jmcp_domain::{Evidence, Lease, MicrotaskOverrides, WorkOrder, WorkOrderStatus};
 
 use crate::{AppError, AppResult, AppState};
+
+#[path = "dispatch_gate.rs"]
+mod gate;
+#[path = "dispatch_policy.rs"]
+mod policy;
+
+use gate::{bounded_zyal_risk_tier, is_auto_dispatchable, is_microtask};
 
 /// Runs a leased microtask work order against the adapter its `task.kind`
 /// routes to. Implemented in `jmcpd` over the real adapters (lease enforced via
@@ -53,103 +57,6 @@ pub struct DispatchReport {
     pub failed: usize,
     /// Auto-dispatchable but no adapter owns the kind — left `Submitted`.
     pub skipped: usize,
-}
-
-/// True when the work order was minted by the microtask planner
-/// (`payload.metadata.microtask == true`), vs a user submission or a coarser action.
-fn is_microtask(work_order: &WorkOrder) -> bool {
-    match work_order
-        .task
-        .payload
-        .pointer("/metadata/microtask")
-        .and_then(Value::as_bool)
-    {
-        Some(microtask) => microtask,
-        None => false,
-    }
-}
-
-/// The auto-dispatch gate: a `Submitted` microtask that is evidence-only and
-/// non-live, or a bounded full-auto `zyal.run` scaffold. Everything else is
-/// left for the approval path and never auto-run.
-fn is_auto_dispatchable(work_order: &WorkOrder) -> bool {
-    if work_order.status != WorkOrderStatus::Submitted {
-        return false;
-    }
-    let payload = &work_order.task.payload;
-    let evidence_oriented = match payload.get("evidence_oriented").and_then(Value::as_bool) {
-        Some(evidence_oriented) => evidence_oriented,
-        None => false,
-    };
-    let live = match payload.get("live").and_then(Value::as_bool) {
-        Some(live) => live,
-        None => false,
-    };
-    (is_microtask(work_order) && evidence_oriented && !live && has_workcell_boundary(payload))
-        || bounded_zyal_risk_tier(work_order).is_some()
-}
-
-fn bounded_zyal_risk_tier(work_order: &WorkOrder) -> Option<RiskTier> {
-    if work_order.task.kind != "zyal.run" {
-        return None;
-    }
-    let risk_tier = RiskTier::R4;
-    if !risk_tier.requires_explicit_human_approval() {
-        return None;
-    }
-    let payload = &work_order.task.payload;
-    let full_auto = payload
-        .pointer("/metadata/submitted_by")
-        .and_then(Value::as_str)
-        == Some("jmcp.full_auto");
-    let live = match payload.get("live").and_then(Value::as_bool) {
-        Some(live) => live,
-        None => false,
-    };
-    (full_auto && !live && has_workcell_boundary(payload)).then_some(risk_tier)
-}
-
-fn has_workcell_boundary(payload: &Value) -> bool {
-    let Some(boundary) = payload.get("execution_boundary") else {
-        return false;
-    };
-    let workcell = match boundary.get("workcell").and_then(Value::as_bool) {
-        Some(workcell) => workcell,
-        None => false,
-    };
-    let persistence = match boundary.get("persistence").and_then(Value::as_str) {
-        Some(persistence) => persistence,
-        None => "",
-    };
-    let direct_persistence = match boundary.get("direct_persistence").and_then(Value::as_bool) {
-        Some(direct_persistence) => direct_persistence,
-        None => true,
-    };
-    let has_slice = match boundary.get("allowed_slices").and_then(Value::as_array) {
-        Some(slices) => !slices.is_empty(),
-        None => false,
-    };
-    workcell && persistence == "pr_export_only" && !direct_persistence && has_slice
-}
-
-fn zyal_capability_id(work_order: &WorkOrder) -> String {
-    match work_order
-        .task
-        .payload
-        .pointer("/metadata/autonomous_action_id")
-        .and_then(Value::as_str)
-    {
-        Some(action_id) => format!("zyal.manifest.{action_id}.run"),
-        None => "zyal.run".to_owned(),
-    }
-}
-
-fn evidence(kind: &str, uri: String) -> Evidence {
-    Evidence {
-        kind: kind.to_owned(),
-        uri,
-        captured_at: Utc::now(),
-    }
 }
 
 impl AppState {
@@ -213,113 +120,6 @@ impl AppState {
             .expect("store lock")
             .append_work_order("microtask.failed", &work_order)?;
         Ok(work_order)
-    }
-
-    fn record_bounded_zyal_policy_allow(
-        &self,
-        work_order: &WorkOrder,
-        risk_tier: RiskTier,
-    ) -> AppResult<()> {
-        let capability_id = zyal_capability_id(work_order);
-        let idempotency_key = format!("zyal-policy-allow:{}", work_order.id);
-        let work_order_uri = format!("jmcp://work-orders/{}", work_order.id);
-        let policy_uri = "jmcp://policy/zyal/full-auto-bounded".to_owned();
-        let store = self.store.lock().expect("store lock");
-        let existing_plan = store.list_tool_call_plans()?.into_iter().find(|plan| {
-            plan.capability_id == capability_id
-                && plan.mode == ToolCallMode::Invoke
-                && plan.idempotency_key.as_deref() == Some(idempotency_key.as_str())
-        });
-        let plan = match existing_plan {
-            Some(plan) => plan,
-            None => {
-                let plan = ToolCallPlan {
-                    id: Uuid::new_v4(),
-                    capability_id: capability_id.clone(),
-                    mode: ToolCallMode::Invoke,
-                    input: work_order.task.payload.clone(),
-                    risk_tier,
-                    requires_approval: risk_tier.requires_approval_gate(),
-                    lease_required: risk_tier.requires_lease(),
-                    replay_safe: false,
-                    idempotency_key: Some(idempotency_key),
-                    plan_id: None,
-                    plan_node_id: None,
-                    status: ToolCallStatus::Completed,
-                    created_at: Utc::now(),
-                };
-                store.record_tool_call_plan(&plan)?;
-                plan
-            }
-        };
-        let observation_exists = store
-            .list_tool_observations()?
-            .into_iter()
-            .any(|observation| {
-                observation.call_id == plan.id
-                    && observation.capability_id == capability_id
-                    && observation.status == ToolCallStatus::Completed
-            });
-        if !observation_exists {
-            store.record_tool_observation(&ToolObservation {
-                id: Uuid::new_v4(),
-                call_id: plan.id,
-                capability_id: capability_id.clone(),
-                mode: ToolCallMode::Invoke,
-                status: ToolCallStatus::Completed,
-                output: json!({
-                    "accepted": true,
-                    "policyDecision": "allow",
-                    "policy": "bounded_full_auto_zyal",
-                    "riskTier": risk_tier,
-                    "workOrderId": work_order.id,
-                    "executionBoundary": work_order.task.payload.get("execution_boundary"),
-                    "approvalRequiredByTier": risk_tier.requires_explicit_human_approval(),
-                    "approvalSatisfiedBy": "jmcp.full_auto.bounded_policy"
-                }),
-                evidence: vec![
-                    evidence("policy.allow", policy_uri.clone()),
-                    evidence("work_order", work_order_uri.clone()),
-                ],
-                redacted: true,
-                replay_safe: false,
-                diagnostic_class: None,
-                plan_id: None,
-                plan_node_id: None,
-                observed_at: Utc::now(),
-            })?;
-        }
-        let escalation_exists = store.list_escalation_packets()?.into_iter().any(|packet| {
-            packet
-                .evidence
-                .iter()
-                .any(|item| item.kind == "policy.allow" && item.uri == policy_uri)
-                && packet
-                    .evidence
-                    .iter()
-                    .any(|item| item.kind == "work_order" && item.uri == work_order_uri)
-        });
-        if !escalation_exists {
-            store.record_escalation_packet(&EscalationPacket {
-                id: Uuid::new_v4(),
-                title: "Bounded full-auto ZYAL dispatch allowed".to_owned(),
-                reason: format!(
-                    "{capability_id} is R4, but this work order is bounded to jmcp.full_auto, live=false, workcell execution, pr_export_only persistence, and no direct persistence"
-                ),
-                risk_tier,
-                requested_approval: false,
-                rollback_plan: Some(
-                    "Stop the dispatcher or cancel the work order; no direct workspace persistence is permitted by the execution boundary."
-                        .to_owned(),
-                ),
-                evidence: vec![
-                    evidence("policy.allow", policy_uri),
-                    evidence("work_order", work_order_uri),
-                ],
-                created_at: Utc::now(),
-            })?;
-        }
-        Ok(())
     }
 
     /// Run one dispatch sweep over every auto-dispatchable microtask: lease,

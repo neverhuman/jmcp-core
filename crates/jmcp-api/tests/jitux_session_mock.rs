@@ -13,21 +13,13 @@ use axum::{
     extract::{Path, State},
     Json,
 };
-use chrono::{Duration, TimeZone, Utc};
 use jitux::{
     create_jitux_session, hub, jitux_session_action, jitux_session_stream,
     CreateJituxSessionRequest, JituxActionRequest,
 };
 use jmcp_app::AppState;
-use jmcp_domain::{JituxFrame, MicrotaskOverrides};
+use jmcp_domain::{validate_jitux_frame_contract, JituxFrame, MicrotaskOverrides};
 use jmcp_store::SqliteStore;
-use std::{
-    io::Write,
-    process::{Command, Stdio},
-};
-
-const JITUX_FRAME_SCHEMA: &str =
-    include_str!("../../../schemas/jitux/1.0.0/jitux-frame.schema.json");
 
 fn test_state_with_blocker() -> AppState {
     let state = AppState::new(SqliteStore::in_memory().unwrap());
@@ -38,43 +30,7 @@ fn test_state_with_blocker() -> AppState {
 }
 
 fn validate_against_jitux_schema(instance: &serde_json::Value) {
-    let schema: serde_json::Value =
-        serde_json::from_str(JITUX_FRAME_SCHEMA).expect("canonical JITUX schema parses");
-    let payload = serde_json::json!({
-        "schema": schema,
-        "instance": instance,
-    });
-    let mut child = Command::new("python3")
-        .arg("-c")
-        .arg(
-            r#"
-import json
-import jsonschema
-import sys
-
-payload = json.load(sys.stdin)
-jsonschema.Draft202012Validator(payload["schema"]).validate(payload["instance"])
-"#,
-        )
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("python3 jsonschema validator starts");
-
-    let mut stdin = child.stdin.take().expect("validator stdin");
-    stdin
-        .write_all(serde_json::to_string(&payload).unwrap().as_bytes())
-        .expect("validator input write");
-    drop(stdin);
-
-    let output = child.wait_with_output().expect("validator exits");
-    assert!(
-        output.status.success(),
-        "JITUX schema validation failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    validate_jitux_frame_contract(instance).expect("JITUX frame contract validation");
 }
 
 #[tokio::test]
