@@ -165,6 +165,18 @@ pub enum BrokerError {
         detail: String,
     },
 
+    /// The provider returned a JSON-RPC response whose correlation id did not
+    /// match the request id, so the body cannot be trusted to answer this call.
+    #[error("endpoint {endpoint} returned JSON-RPC id {got} for request id {expected}")]
+    IdMismatch {
+        /// The endpoint that responded.
+        endpoint: String,
+        /// The request's JSON-RPC id.
+        expected: String,
+        /// The (mismatched) id the response carried.
+        got: String,
+    },
+
     /// The provider returned a JSON-RPC error envelope.
     #[error("endpoint {endpoint} JSON-RPC error {code}: {message}")]
     JsonRpc {

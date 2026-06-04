@@ -750,3 +750,22 @@ fn make_executable(path: &std::path::Path) {
 
 #[cfg(not(unix))]
 fn make_executable(_path: &std::path::Path) {}
+
+#[test]
+fn debug_output_redacts_ingest_token() {
+    let client = HttpJailgunRunClient::new("http://127.0.0.1:1", "super-secret-token");
+    let rendered = format!("{client:?}");
+    assert!(
+        !rendered.contains("super-secret-token"),
+        "Debug must not leak the ingest token: {rendered}"
+    );
+    assert!(
+        rendered.contains("<redacted>"),
+        "Debug should mark the token as redacted: {rendered}"
+    );
+    // base_url is non-sensitive and should still be visible for diagnostics.
+    assert!(
+        rendered.contains("127.0.0.1"),
+        "base_url should remain: {rendered}"
+    );
+}

@@ -220,7 +220,7 @@ async fn tool_level_failure_sets_diagnostic_class_without_panic() {
 async fn json_rpc_error_maps_to_typed_error() {
     let body = json!({
         "jsonrpc": "2.0",
-        "id": 5,
+        "id": 3,
         "error": { "code": -32601, "message": "method not found" }
     });
     let transport = CannedTransport::new(vec![ok_json(body)]);
@@ -797,6 +797,71 @@ async fn hostile_and_edge_structured_content_shapes_never_panic() {
 }
 
 #[tokio::test]
+async fn mismatched_response_id_is_rejected() {
+    // A tools/call is sent with JSON-RPC id 3 (see build_call_request). A 200-OK
+    // body that answers with a different id (99) cannot be trusted to answer this
+    // call and must fail closed as an IdMismatch error, never a success outcome.
+    let body = json!({
+        "jsonrpc": "2.0",
+        "id": 99,
+        "result": {
+            "structuredContent": { "success": true, "message": "ok", "data": { "n": 1 } },
+            "isError": false
+        }
+    });
+    let transport = CannedTransport::new(vec![ok_json(body)]);
+    let runtime = McpRuntime::new(sessionless_endpoint(), transport.clone());
+
+    let err = runtime
+        .invoke(McpCall::new("jeryu.probe", json!({})))
+        .await
+        .expect_err("a response id that does not match the request id must fail closed");
+    match err {
+        BrokerError::IdMismatch {
+            endpoint,
+            expected,
+            got,
+        } => {
+            assert_eq!(endpoint, "jnoccio-router");
+            assert_eq!(expected, "3");
+            assert_eq!(got, "99");
+        }
+        other => panic!("expected IdMismatch error, got {other:?}"),
+    }
+}
+
+#[test]
+fn transport_request_debug_redacts_the_bearer_token() {
+    // The {:?} rendering of a TransportRequest must never contain the token
+    // value; a present bearer is shown only as the fixed "<redacted>" sentinel.
+    let bearer_fixture = "loopback-bearer-fixture-value";
+    let request = TransportRequest {
+        url: "http://127.0.0.1:8765/mcp".to_owned(),
+        headers: BTreeMap::new(),
+        bearer: Some(bearer_fixture.to_owned()),
+        body: json!({ "jsonrpc": "2.0", "id": 3 }),
+    };
+
+    let rendered = format!("{request:?}");
+    assert!(
+        !rendered.contains(bearer_fixture),
+        "Debug output must not contain the bearer token, got {rendered}"
+    );
+    assert!(
+        rendered.contains("<redacted>"),
+        "a present bearer must render as <redacted>, got {rendered}"
+    );
+
+    // A None bearer renders as None and still carries no token.
+    let no_bearer = TransportRequest {
+        bearer: None,
+        ..request
+    };
+    let rendered = format!("{no_bearer:?}");
+    assert!(rendered.contains("bearer: None"), "got {rendered}");
+}
+
+#[tokio::test]
 async fn non_object_top_level_result_fails_closed_as_decode() {
     // A 200-OK body whose top-level `result` is not an object cannot deserialize
     // into the JsonRpcResult shape, so it must fail closed as a typed Decode
@@ -820,7 +885,11 @@ async fn non_object_top_level_result_fails_closed_as_decode() {
 #[tokio::test]
 async fn truncated_and_garbage_call_bodies_fail_closed_without_panic() {
     // Arbitrary non-JSON-RPC 200-OK call bodies must each fail closed as a typed
-    // Decode error rather than panicking or surfacing a success outcome.
+    // error rather than panicking or surfacing a success outcome. A body that is
+    // not valid JSON-RPC at all fails as Decode; a body that happens to
+    // deserialize into a thin default envelope (e.g. `null`, `[]`, `{}`) carries
+    // a null id that never matches the request id 3, so it fails closed as
+    // IdMismatch. Either typed error satisfies the fail-closed contract.
     let garbage_bodies = [
         String::new(),
         " ".to_owned(),
@@ -845,8 +914,11 @@ async fn truncated_and_garbage_call_bodies_fail_closed_without_panic() {
             .await
             .expect_err("a garbage call body must fail closed");
         assert!(
-            matches!(err, BrokerError::Decode { .. }),
-            "garbage body {body_text:?} must be a Decode error, got {err:?}"
+            matches!(
+                err,
+                BrokerError::Decode { .. } | BrokerError::IdMismatch { .. }
+            ),
+            "garbage body {body_text:?} must fail closed (Decode or IdMismatch), got {err:?}"
         );
     }
 }

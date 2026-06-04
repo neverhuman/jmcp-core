@@ -78,7 +78,15 @@ impl BrokerExecution {
     /// internal providers produce. A provider-side tool failure (carried as a
     /// `diagnostic_class` on the outcome) is preserved as a `Failed` observation
     /// rather than reported as success.
+    ///
+    /// A misbehaving upstream can reflect the Authorization bearer back into its
+    /// own output. Before the output is wrapped into an observation (and later
+    /// persisted), it is scrubbed: any string equal to the resolved bearer token
+    /// or carrying a `Bearer ` prefix is replaced with `<redacted>` so a leaked
+    /// credential never lands in the store.
     fn from_runtime_outcome(operation: &str, outcome: RuntimeOutcome) -> Self {
+        let mut outcome = outcome;
+        scrub_runtime_output(&mut outcome.output, resolved_bearer().as_deref());
         match outcome.diagnostic_class {
             Some(diagnostic_class) => Self {
                 status: ToolCallStatus::Failed,
@@ -116,6 +124,63 @@ impl BrokerExecution {
             diagnostic_class: Some(diagnostic_class.to_owned()),
         }
     }
+}
+
+/// Marker substituted for any credential value scrubbed out of runtime output.
+const REDACTED_MARKER: &str = "<redacted>";
+/// `Authorization: Bearer ...` prefix used to detect reflected bearer tokens.
+const BEARER_PREFIX: &str = "Bearer ";
+/// Environment variable holding the jeryu-mcp bearer token (mirrors the value the
+/// broker resolves so a reflected token can be matched exactly, not just by shape).
+const JERYU_MCP_BEARER_ENV: &str = "JMCP_JERYU_MCP_TOKEN";
+
+/// Resolve the bearer token the broker would attach, if one is configured.
+///
+/// Returns `None` when the variable is unset or empty; callers then rely on
+/// prefix-based scrubbing only.
+fn resolved_bearer() -> Option<String> {
+    match std::env::var(JERYU_MCP_BEARER_ENV) {
+        Ok(value) if !value.is_empty() => Some(value),
+        _ => None,
+    }
+}
+
+/// Recursively scrub credential material from runtime output before it is wrapped
+/// into a persisted observation.
+///
+/// Every string that equals the resolved bearer token, or that carries a
+/// `Bearer ` prefix, is replaced with `<redacted>`. Object keys are left intact;
+/// only values are inspected.
+fn scrub_runtime_output(value: &mut Value, bearer: Option<&str>) {
+    match value {
+        Value::String(text) => {
+            if is_secret_value(text, bearer) {
+                *text = REDACTED_MARKER.to_owned();
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                scrub_runtime_output(item, bearer);
+            }
+        }
+        Value::Object(map) => {
+            for entry in map.values_mut() {
+                scrub_runtime_output(entry, bearer);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Whether `text` should be redacted: it either equals the resolved bearer token
+/// or is shaped like an `Authorization: Bearer <token>` value.
+fn is_secret_value(text: &str, bearer: Option<&str>) -> bool {
+    if let Some(bearer) = bearer {
+        if text == bearer {
+            return true;
+        }
+    }
+    text.starts_with(BEARER_PREFIX)
 }
 
 impl AppState {

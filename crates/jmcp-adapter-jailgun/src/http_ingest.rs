@@ -23,11 +23,24 @@ pub(crate) trait JailgunRunClient: Send + Sync + std::fmt::Debug {
     fn summary_uri(&self, summary_url: &str) -> Result<String>;
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) struct HttpJailgunRunClient {
     http: reqwest::Client,
     base_url: String,
     token: String,
+}
+
+// Manual Debug so the ingest token is never rendered: the derived Debug would
+// print `token` verbatim, leaking the Jailgun credential into any log, panic
+// message, or error chain that formats this client.
+impl std::fmt::Debug for HttpJailgunRunClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HttpJailgunRunClient")
+            .field("http", &self.http)
+            .field("base_url", &self.base_url)
+            .field("token", &"<redacted>")
+            .finish()
+    }
 }
 
 impl HttpJailgunRunClient {

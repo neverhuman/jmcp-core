@@ -5,7 +5,12 @@ use super::{McpRuntime, TransportRequest};
 
 impl McpRuntime {
     /// Deliver `request`, enforce HTTP success, and decode the JSON-RPC envelope.
+    ///
+    /// The request's own JSON-RPC `id` is captured before sending and the decoded
+    /// response is rejected with [`BrokerError::IdMismatch`] when its `id` does
+    /// not match, so a misrouted or stale body can never answer this call.
     pub(super) async fn deliver(&self, request: TransportRequest) -> Result<JsonRpcResponse> {
+        let expected_id = request.body.get("id").cloned().unwrap_or_default();
         let response = self.transport.send(request).await?;
         if !(200..300).contains(&response.status) {
             return Err(BrokerError::HttpStatus {
@@ -19,6 +24,13 @@ impl McpRuntime {
                 endpoint: self.endpoint.name.clone(),
                 detail: err.to_string(),
             })?;
+        if rpc.id != expected_id {
+            return Err(BrokerError::IdMismatch {
+                endpoint: self.endpoint.name.clone(),
+                expected: expected_id.to_string(),
+                got: rpc.id.to_string(),
+            });
+        }
         if let Some(error) = rpc.error {
             return Err(BrokerError::JsonRpc {
                 endpoint: self.endpoint.name.clone(),

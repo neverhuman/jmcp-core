@@ -353,3 +353,43 @@ fn structured_runtime_events_are_valid_json_and_escape_content() {
     assert_eq!(parsed["fields"]["chatId"], 99);
     assert_eq!(parsed["fields"]["reason"], "bad \"payload\"\nand newline");
 }
+
+#[test]
+fn validate_bind_accepts_loopback_addresses() {
+    for addr in ["127.0.0.1:18877", "127.0.0.7:9000", "[::1]:18877"] {
+        let parsed: std::net::SocketAddr = addr.parse().unwrap();
+        assert!(
+            crate::runtime::validate_bind(parsed, false).is_ok(),
+            "loopback bind {addr} should be accepted without opt-in"
+        );
+    }
+}
+
+#[test]
+fn validate_bind_refuses_non_loopback_without_opt_in() {
+    let parsed: std::net::SocketAddr = "0.0.0.0:18877".parse().unwrap();
+    let err = crate::runtime::validate_bind(parsed, false)
+        .expect_err("0.0.0.0 must be refused without the opt-in");
+    let message = err.to_string();
+    assert!(
+        message.contains("non-loopback") && message.contains("JMCP_ALLOW_NON_LOOPBACK_BIND"),
+        "error should explain the loopback trust boundary and opt-in: {message}"
+    );
+}
+
+#[test]
+fn validate_bind_allows_non_loopback_with_opt_in() {
+    let parsed: std::net::SocketAddr = "0.0.0.0:18877".parse().unwrap();
+    assert!(
+        crate::runtime::validate_bind(parsed, true).is_ok(),
+        "0.0.0.0 should be accepted once the operator opts in"
+    );
+}
+
+#[test]
+fn validate_bind_refuses_protected_port_even_with_opt_in() {
+    let parsed: std::net::SocketAddr = "127.0.0.1:8787".parse().unwrap();
+    let err = crate::runtime::validate_bind(parsed, true)
+        .expect_err("protected Jeryu port must always be refused");
+    assert!(err.to_string().contains("protected port"));
+}

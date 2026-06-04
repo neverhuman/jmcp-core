@@ -290,6 +290,26 @@ pub enum TelegramApprovalError {
     MalformedResponse,
 }
 
+/// Redact a Telegram chat/user id for log output.
+///
+/// Telegram chat and user ids are stable, personally identifiable handles, so
+/// emitting them verbatim into structured logs leaks PII. This renders a stable
+/// keyed-hash digest instead: equal ids map to equal tokens (so operators can
+/// still correlate events for one actor), but the original id cannot be
+/// recovered from the log line.
+pub fn redact_telegram_id(id: i64) -> String {
+    // FNV-1a 64-bit over the id bytes with a fixed domain-separation prefix.
+    // No external crate, deterministic, and not reversible from the digest.
+    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0000_0100_0000_01b3;
+    let mut hash = OFFSET;
+    for byte in b"tg-id:".iter().chain(id.to_le_bytes().iter()) {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(PRIME);
+    }
+    format!("tg#{hash:016x}")
+}
+
 pub fn render_prompt(challenge: &TelegramApprovalChallenge) -> String {
     format!(
         "JMCP approval requested for work order {}. Reply /approve {} or /deny {}.",

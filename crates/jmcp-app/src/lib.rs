@@ -5,6 +5,8 @@ mod replay_roundtrip_tests;
 #[cfg(test)]
 mod secret_persistence_tests;
 #[cfg(test)]
+mod secret_redaction_tests;
+#[cfg(test)]
 mod tests;
 
 mod approval_flow;
