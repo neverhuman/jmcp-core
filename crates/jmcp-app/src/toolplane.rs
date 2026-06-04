@@ -12,6 +12,9 @@ mod broker;
 #[cfg(test)]
 #[path = "toolplane_broker_tests.rs"]
 mod broker_tests;
+#[cfg(test)]
+#[path = "toolplane_conformance_tests.rs"]
+mod conformance_tests;
 #[path = "toolplane_execution.rs"]
 mod execution;
 #[cfg(test)]
