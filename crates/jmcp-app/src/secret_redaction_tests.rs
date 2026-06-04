@@ -102,6 +102,7 @@ fn snapshot_request() -> ToolCallRequest {
         reason: Some("redaction proof".to_owned()),
         lease_holder: None,
         idempotency_key: None,
+        approval_work_order_id: None,
     }
 }
 
