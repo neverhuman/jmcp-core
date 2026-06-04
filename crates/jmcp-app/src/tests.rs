@@ -260,9 +260,20 @@ fn autonomous_actions_list_three_bounded_zyal_actions() {
     let state = AppState::new(SqliteStore::in_memory().unwrap());
 
     let actions = state.list_autonomous_actions().unwrap();
+    let ids = actions
+        .iter()
+        .map(|action| action.id.as_str())
+        .collect::<Vec<_>>();
 
     assert_eq!(actions.len(), 3);
-    assert_eq!(actions[0].id, "repo-bank-bug-scan");
+    assert_eq!(
+        ids,
+        vec![
+            "cache-reduction-validity-check",
+            "harden-jekko-with-jailgun",
+            "repo-bank-bug-scan",
+        ]
+    );
     assert!(actions.iter().all(|action| action.safety.evidence_oriented));
     assert!(actions.iter().all(|action| !action.safety.live));
     assert!(actions

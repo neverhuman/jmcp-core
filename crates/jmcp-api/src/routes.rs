@@ -52,6 +52,10 @@ pub fn router(state: AppState) -> Router {
             post(quarantine_memory_proposal),
         )
         .route("/zyal/status", get(zyal_status))
+        .route("/zyal/manifests", get(zyal_manifests))
+        .route("/zyal/manifests/:id", get(zyal_manifest))
+        .route("/zyal/manifests/:id/plan", post(plan_zyal_manifest))
+        .route("/zyal/manifests/:id/run", post(run_zyal_manifest))
         .route("/jailgun/status", get(jailgun_status))
         .route("/jailgun/setup", post(jailgun_setup))
         .route(

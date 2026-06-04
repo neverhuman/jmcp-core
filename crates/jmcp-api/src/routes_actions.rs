@@ -15,6 +15,19 @@ pub(crate) async fn autonomous_actions(
     Ok(Json(json!(actions)))
 }
 
+pub(crate) async fn zyal_manifests(
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    Ok(Json(state.list_zyal_manifests().map_err(internal_error)?))
+}
+
+pub(crate) async fn zyal_manifest(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    Ok(Json(state.get_zyal_manifest(&id).map_err(bad_request)?))
+}
+
 pub(crate) async fn microtasks(
     State(state): State<AppState>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
@@ -51,6 +64,28 @@ pub(crate) async fn submit_autonomous_action(
     Ok(Json(json!(work_order)))
 }
 
+pub(crate) async fn plan_zyal_manifest(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(overrides): Json<AutonomousActionOverrides>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let observation = state
+        .plan_zyal_manifest(&id, overrides)
+        .map_err(bad_request)?;
+    Ok(Json(json!(observation)))
+}
+
+pub(crate) async fn run_zyal_manifest(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(overrides): Json<AutonomousActionOverrides>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let work_order = state
+        .run_zyal_manifest(&id, overrides)
+        .map_err(bad_request)?;
+    Ok(Json(json!(work_order)))
+}
+
 pub(crate) async fn queue_autonomous_action_microtasks(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -75,9 +110,20 @@ mod tests {
     async fn autonomous_actions_route_returns_three_full_auto_actions() {
         let Json(value) = autonomous_actions(State(test_state())).await.unwrap();
         let actions = value.as_array().expect("actions array");
+        let ids = actions
+            .iter()
+            .map(|action| action["id"].as_str().unwrap())
+            .collect::<Vec<_>>();
 
         assert_eq!(actions.len(), 3);
-        assert_eq!(actions[0]["id"], "repo-bank-bug-scan");
+        assert_eq!(
+            ids,
+            vec![
+                "cache-reduction-validity-check",
+                "harden-jekko-with-jailgun",
+                "repo-bank-bug-scan",
+            ]
+        );
         assert_eq!(actions[0]["mode"], "full_auto");
         assert_eq!(actions[0]["workOrderKind"], "zyal.run");
         assert_eq!(actions[0]["safety"]["live"], false);
@@ -182,6 +228,41 @@ mod tests {
 
         assert_eq!(error.0, StatusCode::BAD_REQUEST);
         assert!(error.1.contains("unknown autonomous action"));
+    }
+
+    #[tokio::test]
+    async fn zyal_manifest_routes_catalog_plan_and_run() {
+        let state = test_state();
+        let Json(catalog) = zyal_manifests(State(state.clone())).await.unwrap();
+        assert_eq!(catalog["degraded"], false);
+        assert_eq!(catalog["manifests"].as_array().unwrap().len(), 3);
+
+        let Json(manifest) =
+            zyal_manifest(State(state.clone()), Path("repo-bank-bug-scan".to_owned()))
+                .await
+                .unwrap();
+        assert_eq!(manifest["id"], "repo-bank-bug-scan");
+        assert!(manifest["sha256"].as_str().unwrap().starts_with("sha256:"));
+
+        let Json(plan) = plan_zyal_manifest(
+            State(state.clone()),
+            Path("repo-bank-bug-scan".to_owned()),
+            Json(AutonomousActionOverrides::default()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(plan["capabilityId"], "zyal.run");
+        assert_eq!(plan["status"], "dry_run_ready");
+
+        let Json(run) = run_zyal_manifest(
+            State(state.clone()),
+            Path("repo-bank-bug-scan".to_owned()),
+            Json(AutonomousActionOverrides::default()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(run["task"]["kind"], "zyal.run");
+        assert_eq!(state.list_work_orders().unwrap().len(), 1);
     }
 
     #[tokio::test]

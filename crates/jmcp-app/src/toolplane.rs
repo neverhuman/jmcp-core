@@ -44,6 +44,9 @@ impl AppState {
         for card in stored {
             merge_capability(&mut cards, card);
         }
+        for card in self.zyal_manifest_capabilities()? {
+            merge_capability(&mut cards, card);
+        }
         Ok(cards)
     }
 

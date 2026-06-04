@@ -229,6 +229,9 @@ mod tests {
             .iter()
             .any(|card| card["id"] == "jeryu.codegraph.query"));
         assert!(cards.iter().any(|card| card["id"] == "zyal.run"));
+        assert!(cards
+            .iter()
+            .any(|card| card["id"] == "zyal.manifest.repo-bank-bug-scan.run"));
         assert!(cards.iter().any(|card| card["id"] == "veox.status"));
     }
 

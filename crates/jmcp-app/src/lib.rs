@@ -11,6 +11,7 @@ mod dispatch;
 mod microtasks;
 mod runtime_health;
 mod toolplane;
+mod zyal_manifests;
 
 use jcp_core::{Envelope, LocalSigner};
 use jmcp_attention::{AttentionPolicy, DefaultAttentionPolicy};
