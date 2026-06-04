@@ -1,7 +1,8 @@
 use jmcp_domain::{
     AdapterHealth, Approval, ApprovalChallenge, AskResponse, AttentionPacket, CapabilityCard,
     EffectLedgerEntry, EscalationPacket, Evidence, IncidentRecord, InventoryCard,
-    JailgunRegistration, Lease, MemoryProposal, MemoryRecord, PlanDAG, ProcessObservation,
+    JailgunRegistration, Lease, MemoryContextPack, MemoryMaintenanceReport, MemoryProposal,
+    MemoryQuarantineRecord, MemoryQuery, MemoryRecord, PlanDAG, ProcessObservation,
     PromotionDecision, ReplayCheckpoint, ToolCallPlan, ToolObservation, VoiceSession, WorkOrder,
 };
 use rusqlite::{params, OptionalExtension};
@@ -79,6 +80,19 @@ impl SqliteStore {
         self.list_control_plane("memory_record")
     }
 
+    pub fn search_memory_records(&self, query: &MemoryQuery) -> StoreResult<Vec<MemoryRecord>> {
+        if let Some(fts_query) = memory_fts_query(&query.query) {
+            if self.memory_fts_available() {
+                if let Ok(records) = self.search_memory_records_fts(&fts_query, query) {
+                    if !records.is_empty() {
+                        return Ok(records);
+                    }
+                }
+            }
+        }
+        self.search_memory_records_substring(query)
+    }
+
     pub fn list_inventory_cards(&self) -> StoreResult<Vec<InventoryCard>> {
         self.list_control_plane("inventory_card")
     }
@@ -135,6 +149,18 @@ impl SqliteStore {
 
     pub fn list_memory_proposals(&self) -> StoreResult<Vec<MemoryProposal>> {
         self.list_toolplane("memory_proposal")
+    }
+
+    pub fn list_memory_quarantines(&self) -> StoreResult<Vec<MemoryQuarantineRecord>> {
+        self.list_toolplane("memory_quarantine")
+    }
+
+    pub fn list_memory_context_packs(&self) -> StoreResult<Vec<MemoryContextPack>> {
+        self.list_toolplane("memory_context_pack")
+    }
+
+    pub fn list_memory_maintenance_reports(&self) -> StoreResult<Vec<MemoryMaintenanceReport>> {
+        self.list_toolplane("memory_maintenance_report")
     }
 
     pub fn list_process_observations(&self) -> StoreResult<Vec<ProcessObservation>> {
@@ -241,6 +267,50 @@ impl SqliteStore {
             .map_err(Into::into)
     }
 
+    fn search_memory_records_fts(
+        &self,
+        fts_query: &str,
+        query: &MemoryQuery,
+    ) -> StoreResult<Vec<MemoryRecord>> {
+        let mut stmt = self.conn.prepare(
+            "select c.data
+             from memory_records_fts f
+             join control_plane_records c on c.id = f.id
+             where c.kind = 'memory_record' and memory_records_fts match ?1
+             order by c.updated_at desc",
+        )?;
+        let rows = stmt.query_map([fts_query], |row| row.get::<_, String>(0))?;
+        let mut records = Vec::new();
+        for row in rows {
+            let data = row?;
+            let record = serde_json::from_str::<MemoryRecord>(&data)?;
+            if memory_record_matches_filters(&record, query) {
+                records.push(record);
+            }
+        }
+        records.truncate(memory_query_limit(query));
+        Ok(records)
+    }
+
+    fn search_memory_records_substring(
+        &self,
+        query: &MemoryQuery,
+    ) -> StoreResult<Vec<MemoryRecord>> {
+        let needle = query.query.to_lowercase();
+        let mut records = self
+            .list_memory_records()?
+            .into_iter()
+            .filter(|record| {
+                memory_record_matches_filters(record, query)
+                    && (needle.is_empty()
+                        || record.lesson.to_lowercase().contains(&needle)
+                        || record.scope.to_lowercase().contains(&needle))
+            })
+            .collect::<Vec<_>>();
+        records.truncate(memory_query_limit(query));
+        Ok(records)
+    }
+
     pub(crate) fn record_toolplane<T>(
         &self,
         kind: &str,
@@ -262,6 +332,33 @@ impl SqliteStore {
         )?;
         tx.commit()?;
         Ok(())
+    }
+}
+
+fn memory_record_matches_filters(record: &MemoryRecord, query: &MemoryQuery) -> bool {
+    let scope_match = query
+        .scope
+        .as_ref()
+        .map(|scope| record.scope == *scope)
+        .unwrap_or(true);
+    let state_match = query.states.is_empty() || query.states.contains(&record.state);
+    scope_match && state_match
+}
+
+fn memory_query_limit(query: &MemoryQuery) -> usize {
+    query.limit.unwrap_or(50).min(100)
+}
+
+fn memory_fts_query(query: &str) -> Option<String> {
+    let terms = query
+        .split(|ch: char| !ch.is_ascii_alphanumeric())
+        .filter(|term| !term.is_empty())
+        .map(|term| format!("{term}*"))
+        .collect::<Vec<_>>();
+    if terms.is_empty() {
+        None
+    } else {
+        Some(terms.join(" AND "))
     }
 }
 

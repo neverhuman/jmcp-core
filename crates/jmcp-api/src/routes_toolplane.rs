@@ -7,8 +7,8 @@ use axum::{
 };
 use jmcp_app::AppState;
 use jmcp_domain::{
-    AskKind, AskRequest, MemoryProposal, MemoryQuery, PlanRequest, ProcessObservation,
-    ToolCallRequest,
+    AskKind, AskRequest, MemoryProposal, MemoryQuarantineRequest, MemoryQuery, PlanRequest,
+    ProcessObservation, ToolCallRequest,
 };
 use serde_json::{json, Value};
 use std::convert::Infallible;
@@ -128,6 +128,14 @@ pub(crate) async fn query_memory(
     Ok(Json(json!(records)))
 }
 
+pub(crate) async fn search_memory(
+    State(state): State<AppState>,
+    Json(query): Json<MemoryQuery>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let records = state.search_memory(query).map_err(bad_request)?;
+    Ok(Json(json!(records)))
+}
+
 pub(crate) async fn memory_proposals(
     State(state): State<AppState>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
@@ -141,6 +149,40 @@ pub(crate) async fn propose_memory(
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let proposal = state.propose_memory(proposal).map_err(bad_request)?;
     Ok(Json(json!(proposal)))
+}
+
+pub(crate) async fn promote_memory_proposal(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let record = state.promote_memory_proposal(id).map_err(bad_request)?;
+    Ok(Json(json!(record)))
+}
+
+pub(crate) async fn quarantine_memory_proposal(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(request): Json<MemoryQuarantineRequest>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let quarantine = state
+        .quarantine_memory_proposal(id, request)
+        .map_err(bad_request)?;
+    Ok(Json(json!(quarantine)))
+}
+
+pub(crate) async fn memory_context_pack(
+    State(state): State<AppState>,
+    Json(query): Json<MemoryQuery>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let pack = state.memory_context_pack(query).map_err(bad_request)?;
+    Ok(Json(json!(pack)))
+}
+
+pub(crate) async fn run_memory_maintenance(
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let report = state.run_memory_maintenance().map_err(bad_request)?;
+    Ok(Json(json!(report)))
 }
 
 pub(crate) async fn zyal_status(
@@ -170,6 +212,8 @@ pub(crate) async fn record_process_observation(
 mod tests {
     use super::*;
     use axum::{http::header, response::IntoResponse};
+    use chrono::Utc;
+    use jmcp_domain::{Evidence, MemoryPromotionState, MemoryProposalStatus};
     use jmcp_store::SqliteStore;
     use serde_json::json;
 
@@ -254,5 +298,93 @@ mod tests {
             .to_str()
             .unwrap()
             .contains("text/event-stream"));
+    }
+
+    #[tokio::test]
+    async fn memory_lifecycle_routes_promote_and_pack_context() {
+        let state = test_state();
+        let proposal = memory_proposal("Route memory can be promoted");
+        let id = proposal.id;
+
+        let _ = propose_memory(State(state.clone()), Json(proposal))
+            .await
+            .unwrap();
+        let Json(search) = search_memory(
+            State(state.clone()),
+            Json(MemoryQuery {
+                query: "promoted".to_owned(),
+                scope: None,
+                states: Vec::new(),
+                limit: None,
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(search.as_array().unwrap().len(), 1);
+
+        let Json(promoted) = promote_memory_proposal(State(state.clone()), Path(id))
+            .await
+            .unwrap();
+        assert_eq!(promoted["state"], "promoted");
+
+        let Json(pack) = memory_context_pack(
+            State(state.clone()),
+            Json(MemoryQuery {
+                query: "Route memory".to_owned(),
+                scope: Some("repo:jmcp".to_owned()),
+                states: vec![MemoryPromotionState::Promoted],
+                limit: Some(5),
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(pack["memories"].as_array().unwrap().len(), 1);
+
+        let Json(report) = run_memory_maintenance(State(state)).await.unwrap();
+        assert!(report["expired"].as_array().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn memory_quarantine_route_records_diagnostics() {
+        let state = test_state();
+        let proposal = memory_proposal("Quarantine route memory");
+        let id = proposal.id;
+        let _ = propose_memory(State(state.clone()), Json(proposal))
+            .await
+            .unwrap();
+
+        let Json(quarantine) = quarantine_memory_proposal(
+            State(state),
+            Path(id),
+            Json(MemoryQuarantineRequest {
+                diagnostic_class: "poisoning_suspected".to_owned(),
+                evidence: memory_evidence(),
+            }),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(quarantine["memoryId"], id.to_string());
+        assert_eq!(quarantine["diagnosticClass"], "poisoning_suspected");
+    }
+
+    fn memory_proposal(lesson: &str) -> MemoryProposal {
+        MemoryProposal {
+            id: Uuid::new_v4(),
+            lesson: lesson.to_owned(),
+            scope: "repo:jmcp".to_owned(),
+            source_evidence: memory_evidence(),
+            status: MemoryProposalStatus::Proposed,
+            zyal_memory_kind: None,
+            created_at: Utc::now(),
+        }
+    }
+
+    fn memory_evidence() -> Vec<Evidence> {
+        vec![Evidence {
+            kind: "unit".to_owned(),
+            uri: "jmcp://memory/routes".to_owned(),
+            captured_at: Utc::now(),
+        }]
     }
 }

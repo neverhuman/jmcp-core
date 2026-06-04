@@ -3,13 +3,16 @@ mod replay;
 mod store_queries;
 
 #[cfg(test)]
+mod memory_tests;
+#[cfg(test)]
 mod tests;
 
 use jmcp_domain::{
     AdapterHealth, Approval, ApprovalChallenge, AskResponse, AttentionPacket, CapabilityCard,
     EffectLedgerEntry, EscalationPacket, Evidence, IncidentRecord, InventoryCard,
-    JailgunRegistration, Lease, MemoryProposal, MemoryRecord, PlanDAG, ProcessObservation,
-    PromotionDecision, ReplayCheckpoint, ToolCallPlan, ToolObservation, VoiceSession, WorkOrder,
+    JailgunRegistration, Lease, MemoryContextPack, MemoryMaintenanceReport, MemoryProposal,
+    MemoryQuarantineRecord, MemoryRecord, PlanDAG, ProcessObservation, PromotionDecision,
+    ReplayCheckpoint, ToolCallPlan, ToolObservation, VoiceSession, WorkOrder,
 };
 use projection::{
     append_event_on, project_adapter_health_on, project_approval_challenge_on, project_approval_on,
@@ -143,6 +146,12 @@ impl SqliteStore {
             );
             ",
         )?;
+        let _ = self.conn.execute_batch(
+            "
+            create virtual table if not exists memory_records_fts
+            using fts5(id unindexed, lesson, scope, state);
+            ",
+        );
         Ok(())
     }
 
@@ -232,7 +241,9 @@ impl SqliteStore {
     }
 
     pub fn record_memory_record(&self, record: &MemoryRecord) -> StoreResult<()> {
-        self.record_control_plane("memory_record", "memory.recorded", record)
+        self.record_control_plane("memory_record", "memory.recorded", record)?;
+        self.index_memory_record(record);
+        Ok(())
     }
 
     pub fn record_inventory_card(&self, card: &InventoryCard) -> StoreResult<()> {
@@ -320,6 +331,36 @@ impl SqliteStore {
         )
     }
 
+    pub fn record_memory_quarantine(&self, record: &MemoryQuarantineRecord) -> StoreResult<()> {
+        self.record_toolplane(
+            "memory_quarantine",
+            "memory.quarantine.recorded",
+            &record.id.to_string(),
+            record,
+        )
+    }
+
+    pub fn record_memory_context_pack(&self, pack: &MemoryContextPack) -> StoreResult<()> {
+        self.record_toolplane(
+            "memory_context_pack",
+            "memory.context_pack.recorded",
+            &pack.id.to_string(),
+            pack,
+        )
+    }
+
+    pub fn record_memory_maintenance_report(
+        &self,
+        report: &MemoryMaintenanceReport,
+    ) -> StoreResult<()> {
+        self.record_toolplane(
+            "memory_maintenance_report",
+            "memory.maintenance.recorded",
+            &report.id.to_string(),
+            report,
+        )
+    }
+
     pub fn record_process_observation(&self, observation: &ProcessObservation) -> StoreResult<()> {
         self.record_toolplane(
             "process_observation",
@@ -345,5 +386,42 @@ impl SqliteStore {
             ],
         )?;
         Ok(checkpoint.clone())
+    }
+
+    pub(crate) fn memory_fts_available(&self) -> bool {
+        self.conn
+            .query_row(
+                "select 1 from sqlite_master where name = 'memory_records_fts'",
+                [],
+                |_| Ok(()),
+            )
+            .is_ok()
+    }
+
+    pub(crate) fn rebuild_memory_fts(&self) {
+        if !self.memory_fts_available() {
+            return;
+        }
+        let _ = self.conn.execute("delete from memory_records_fts", []);
+        if let Ok(records) = self.list_memory_records() {
+            for record in records {
+                self.index_memory_record(&record);
+            }
+        }
+    }
+
+    fn index_memory_record(&self, record: &MemoryRecord) {
+        if !self.memory_fts_available() {
+            return;
+        }
+        let state = serde_json::to_string(&record.state).unwrap_or_default();
+        let _ = self.conn.execute(
+            "delete from memory_records_fts where id = ?1",
+            params![record.id.to_string()],
+        );
+        let _ = self.conn.execute(
+            "insert into memory_records_fts (id, lesson, scope, state) values (?1, ?2, ?3, ?4)",
+            params![record.id.to_string(), &record.lesson, &record.scope, state],
+        );
     }
 }

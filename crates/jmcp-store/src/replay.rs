@@ -279,6 +279,7 @@ impl SqliteStore {
             row.get(0)
         })?;
         tx.commit()?;
+        self.rebuild_memory_fts();
 
         let checkpoint = ReplayCheckpoint {
             id: Uuid::new_v4(),
@@ -324,6 +325,9 @@ fn toolplane_kind(event_type: &str) -> Option<&'static str> {
         "ask.response.recorded" => Some("ask_response"),
         "escalation.packet.recorded" => Some("escalation_packet"),
         "memory.proposal.recorded" => Some("memory_proposal"),
+        "memory.quarantine.recorded" => Some("memory_quarantine"),
+        "memory.context_pack.recorded" => Some("memory_context_pack"),
+        "memory.maintenance.recorded" => Some("memory_maintenance_report"),
         "process.observation.recorded" => Some("process_observation"),
         _ => None,
     }

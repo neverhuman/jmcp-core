@@ -1,8 +1,7 @@
-use chrono::{Duration, Utc};
+use chrono::Utc;
 use jmcp_domain::{
-    AskKind, AskRequest, AskResponse, CapabilityCard, MemoryPromotionState, MemoryProposal,
-    MemoryQuery, MemoryRecord, PlanDAG, PlanRequest, ProcessObservation, SideEffectClass,
-    ToolCallMode, ToolCallPlan, ToolCallRequest, ToolCallStatus, ToolObservation,
+    AskKind, AskRequest, AskResponse, CapabilityCard, PlanDAG, PlanRequest, ProcessObservation,
+    SideEffectClass, ToolCallMode, ToolCallPlan, ToolCallRequest, ToolCallStatus, ToolObservation,
 };
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -13,6 +12,11 @@ mod execution;
 #[cfg(test)]
 #[path = "toolplane_execution_tests.rs"]
 mod execution_tests;
+#[path = "toolplane_memory.rs"]
+mod memory;
+#[cfg(test)]
+#[path = "toolplane_memory_tests.rs"]
+mod memory_tests;
 #[path = "toolplane_planner.rs"]
 mod planner;
 #[path = "toolplane_stream.rs"]
@@ -143,66 +147,6 @@ impl AppState {
             .expect("store lock")
             .record_plan_dag(&plan)?;
         Ok(plan)
-    }
-
-    pub fn query_memory(&self, query: MemoryQuery) -> AppResult<Vec<MemoryRecord>> {
-        let needle = query.query.to_lowercase();
-        let limit = query.limit.unwrap_or(50).min(100);
-        Ok(self
-            .memory_records()?
-            .into_iter()
-            .filter(|record| {
-                let text_match = needle.is_empty()
-                    || record.lesson.to_lowercase().contains(&needle)
-                    || record.scope.to_lowercase().contains(&needle);
-                let scope_match = query
-                    .scope
-                    .as_ref()
-                    .map(|scope| record.scope == *scope)
-                    .unwrap_or(true);
-                let state_match = query.states.is_empty() || query.states.contains(&record.state);
-                text_match && scope_match && state_match
-            })
-            .take(limit)
-            .collect())
-    }
-
-    pub fn propose_memory(&self, proposal: MemoryProposal) -> AppResult<MemoryProposal> {
-        if proposal.source_evidence.is_empty() {
-            return Err(AppError::State(
-                "memory proposals require source evidence".to_owned(),
-            ));
-        }
-        let record = MemoryRecord {
-            id: proposal.id,
-            lesson: proposal.lesson.clone(),
-            scope: proposal.scope.clone(),
-            source_evidence: proposal.source_evidence.clone(),
-            freshness: "proposed".to_owned(),
-            counterexamples: Vec::new(),
-            poisoning_checks: vec![
-                "evidence-present".to_owned(),
-                "awaiting-contradiction-check".to_owned(),
-            ],
-            promotion_policy: "JMCP promotion authority; Jekko/ZYAL may compact but cannot promote"
-                .to_owned(),
-            state: MemoryPromotionState::Proposed,
-            expires_at: Some(Utc::now() + Duration::days(14)),
-            created_at: proposal.created_at,
-            updated_at: Utc::now(),
-        };
-        let store = self.store.lock().expect("store lock");
-        store.record_memory_proposal(&proposal)?;
-        store.record_memory_record(&record)?;
-        Ok(proposal)
-    }
-
-    pub fn list_memory_proposals(&self) -> AppResult<Vec<MemoryProposal>> {
-        Ok(self
-            .store
-            .lock()
-            .expect("store lock")
-            .list_memory_proposals()?)
     }
 
     pub fn zyal_status(&self) -> AppResult<Value> {

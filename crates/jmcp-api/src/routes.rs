@@ -36,9 +36,20 @@ pub fn router(state: AppState) -> Router {
         .route("/plans/:id/stream", get(stream_plan))
         .route("/plans/:id/cancel", post(cancel_plan))
         .route("/memory/query", post(query_memory))
+        .route("/memory/search", post(search_memory))
+        .route("/memory/context-pack", post(memory_context_pack))
+        .route("/memory/maintenance/run", post(run_memory_maintenance))
         .route(
             "/memory/proposals",
             get(memory_proposals).post(propose_memory),
+        )
+        .route(
+            "/memory/proposals/:id/promote",
+            post(promote_memory_proposal),
+        )
+        .route(
+            "/memory/proposals/:id/quarantine",
+            post(quarantine_memory_proposal),
         )
         .route("/zyal/status", get(zyal_status))
         .route("/jailgun/status", get(jailgun_status))
