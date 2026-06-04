@@ -7,7 +7,7 @@
 //! fusion-chat path (OpenAI-compatible `/v1/chat/completions` under the
 //! `jnoccio/jnoccio-fusion` alias); the optional bearer is never logged.
 
-use crate::{HttpJekkoClient, JekkoClient, JekkoRunRequest, DEFAULT_MODEL};
+use crate::{HttpJekkoClient, JekkoClient, JekkoRunOutcome, JekkoRunRequest, DEFAULT_MODEL};
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 
@@ -34,11 +34,20 @@ impl LightCompleter for HttpJekkoClient {
                 model: DEFAULT_MODEL.to_owned(),
             })
             .await?;
-        outcome
-            .assistant_text
-            .filter(|text| !text.is_empty())
-            .context("jnoccio completion returned no text")
+        require_text(outcome)
     }
+}
+
+/// Fail-closed filter over a run outcome's assistant text.
+///
+/// A missing or empty `assistant_text` is an error, never a silent empty
+/// string. Pulled out of the [`LightCompleter`] impl so the fail-closed
+/// contract is verifiable offline, without the gated live service.
+fn require_text(outcome: JekkoRunOutcome) -> Result<String> {
+    outcome
+        .assistant_text
+        .filter(|text| !text.is_empty())
+        .context("jnoccio completion returned no text")
 }
 
 /// Run one light, auto-routed prompt -> text completion against jnoccio.
@@ -51,4 +60,43 @@ impl LightCompleter for HttpJekkoClient {
 /// error, never a silent empty string.
 pub async fn jnoccio_complete(client: &dyn LightCompleter, prompt: &str) -> Result<String> {
     client.complete(prompt).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::require_text;
+    use crate::JekkoRunOutcome;
+
+    fn outcome_with(assistant_text: Option<String>) -> JekkoRunOutcome {
+        JekkoRunOutcome {
+            run_ref: "run-offline".to_owned(),
+            assistant_text,
+            artifacts: Vec::new(),
+            success: true,
+            error: None,
+        }
+    }
+
+    #[test]
+    fn non_empty_text_is_ok() {
+        let text = require_text(outcome_with(Some("hello".to_owned())))
+            .expect("non-empty assistant text must yield Ok");
+        assert_eq!(text, "hello");
+    }
+
+    #[test]
+    fn missing_text_fails_closed() {
+        assert!(
+            require_text(outcome_with(None)).is_err(),
+            "absent assistant text must fail closed, never a silent empty string"
+        );
+    }
+
+    #[test]
+    fn empty_text_fails_closed() {
+        assert!(
+            require_text(outcome_with(Some(String::new()))).is_err(),
+            "empty assistant text must fail closed, never a silent empty string"
+        );
+    }
 }

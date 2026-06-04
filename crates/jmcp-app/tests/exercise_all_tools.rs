@@ -59,6 +59,8 @@ impl ReadinessCache {
 
     /// A non-empty entry is a present key whose digest is neither null, an empty
     /// string, an empty array/object, nor a zero count where a count is meant.
+    /// A zero numeric digest is treated as empty so that a count of 0 cannot
+    /// masquerade as pulled-and-positive data.
     fn is_non_empty(&self, key: &str) -> bool {
         match self.entries.get(key) {
             None => false,
@@ -66,8 +68,18 @@ impl ReadinessCache {
             Some(Value::String(text)) => !text.is_empty(),
             Some(Value::Array(items)) => !items.is_empty(),
             Some(Value::Object(map)) => !map.is_empty(),
+            Some(Value::Number(number)) => {
+                number.as_f64().map(|value| value != 0.0).unwrap_or(false)
+            }
             Some(_) => true,
         }
+    }
+
+    /// Whether a key was folded at all, regardless of its value. Used for counts
+    /// (e.g. stuck-process count) where 0 is a valid pulled result and only the
+    /// presence of the entry proves the count was actually read.
+    fn is_present(&self, key: &str) -> bool {
+        self.entries.contains_key(key)
     }
 
     fn print_digest(&self) {
@@ -581,7 +593,6 @@ async fn exercise_all_tools_pulls_real_data() {
         "capability_count",
         "memory_record_count",
         "plan_node_count",
-        "process_count",
         "ask_route",
         "ask_code_route",
         "jankurai_score",
@@ -599,6 +610,12 @@ async fn exercise_all_tools_pulls_real_data() {
             "ReadinessCache entry {key} is missing or empty"
         );
     }
+    // process_count is tolerant of 0 (0 stuck processes is a valid live result),
+    // but the entry must be present to prove the count was actually pulled.
+    assert!(
+        cache.is_present("process_count"),
+        "process_count was never pulled into the readiness cache"
+    );
     assert!(
         cache
             .get("memory_record_count")

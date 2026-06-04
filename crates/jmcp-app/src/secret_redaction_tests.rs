@@ -6,6 +6,7 @@
 //! it before the observation is persisted, so the credential never reaches any
 //! store surface.
 
+use super::secret_env_test_support::BearerEnvGuard;
 use super::*;
 use async_trait::async_trait;
 use chrono::Utc;
@@ -14,10 +15,16 @@ use jmcp_domain::{Evidence, ToolCallRequest};
 use jmcp_store::SqliteStore;
 use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex};
 
 const SENTINEL_SECRET: &str = "SENTINEL-REDACT-xyz789";
 const SENTINEL_BEARER: &str = "Bearer SENTINEL-REDACT-xyz789";
+/// A raw, token-shaped credential carried under a *non*-secret-named key and with
+/// no `Bearer ` / `token=` text marker. The key/text redaction layer has nothing
+/// to grab onto, so this value is scrubbed *only* by the broker's exact-bearer
+/// match once the env token resolves to it. It is the canary that proves the
+/// broker scrub itself ran — remove `scrub_runtime_output` and this leaks.
+const SENTINEL_RAW_TOKEN: &str = "SENTINEL-RAW-abcdef0123456789xyz";
 
 fn test_state() -> AppState {
     AppState::new(SqliteStore::in_memory().expect("in-memory store"))
@@ -96,6 +103,28 @@ fn bearer_echoing_outcome() -> RuntimeOutcome {
     }
 }
 
+/// Canned outcome that hides a raw, token-shaped credential under a non-secret
+/// key inside an array. Nothing in the key/text redaction layer matches it, so it
+/// survives unless the broker's exact-bearer scrub catches it. The env token must
+/// be set to [`SENTINEL_RAW_TOKEN`] for the broker to recognize it.
+fn broker_only_canary_outcome() -> RuntimeOutcome {
+    RuntimeOutcome {
+        output: json!({
+            "host": "loopback",
+            // `nodes` is not a secret-named key and the value carries no text
+            // marker, so only the broker exact-match scrub can redact it.
+            "nodes": ["alpha", SENTINEL_RAW_TOKEN, "omega"],
+        }),
+        evidence: vec![Evidence {
+            kind: "mcp.tools_call".to_owned(),
+            uri: "mcp://jeryu-mcp/jeryu.get_system_snapshot".to_owned(),
+            captured_at: Utc::now(),
+        }],
+        redacted: false,
+        diagnostic_class: None,
+    }
+}
+
 fn snapshot_request() -> ToolCallRequest {
     ToolCallRequest {
         input: json!({ "detail": "full" }),
@@ -119,42 +148,6 @@ fn dump_store_surface(state: &AppState) -> String {
         "eventWatermark": state.event_watermark().expect("event_watermark"),
     });
     serde_json::to_string(&surface).expect("store surface serializes")
-}
-
-/// Process-wide lock serializing the env-var-mutating tests in this module so
-/// `JMCP_JERYU_MCP_TOKEN` mutations never race under cargo's parallel runner.
-fn env_lock() -> MutexGuard<'static, ()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-/// RAII guard so the sentinel bearer env var is set for the duration of a test
-/// and always removed afterward, even on panic. Holds the shared env lock for
-/// its whole lifetime so no other test observes a half-applied env.
-struct BearerEnvGuard {
-    _lock: MutexGuard<'static, ()>,
-}
-
-impl BearerEnvGuard {
-    fn set(value: &str) -> Self {
-        let lock = env_lock();
-        std::env::set_var("JMCP_JERYU_MCP_TOKEN", value);
-        Self { _lock: lock }
-    }
-
-    fn clear() -> Self {
-        let lock = env_lock();
-        std::env::remove_var("JMCP_JERYU_MCP_TOKEN");
-        Self { _lock: lock }
-    }
-}
-
-impl Drop for BearerEnvGuard {
-    fn drop(&mut self) {
-        std::env::remove_var("JMCP_JERYU_MCP_TOKEN");
-    }
 }
 
 #[test]
@@ -187,8 +180,8 @@ fn reflected_bearer_is_scrubbed_before_persistence() {
 
 #[test]
 fn bearer_prefix_is_scrubbed_without_env_token() {
-    // No resolved bearer in the environment: prefix-based scrubbing alone must
-    // still catch any `Bearer `-shaped value an upstream reflects.
+    // No resolved bearer in the environment: shape-based scrubbing alone must
+    // still catch any `Bearer <token>`-shaped value an upstream reflects.
     let _guard = BearerEnvGuard::clear();
 
     let runtime = CannedRuntime::new(bearer_echoing_outcome());
@@ -203,5 +196,44 @@ fn bearer_prefix_is_scrubbed_without_env_token() {
     assert!(
         !surface.contains(SENTINEL_BEARER),
         "bearer-prefixed value leaked into a persisted record: {surface}"
+    );
+    // The broker scrub writes its own marker. If `scrub_runtime_output` were
+    // reverted, the reflected `Bearer ...` values would instead be caught by the
+    // downstream key/text layer's `[REDACTED]`, so the broker-owned marker would
+    // be absent. Asserting it pins the scrub to the broker, not the fallback.
+    assert!(
+        surface.contains("<redacted>"),
+        "expected the broker-owned scrub marker to be present: {surface}"
+    );
+}
+
+#[test]
+fn broker_scrub_catches_value_the_key_text_layer_cannot() {
+    // Resolve the env token to a raw, token-shaped credential, then reflect it
+    // under a non-secret key with no text marker. The key/text redaction layer
+    // has nothing to match, so the value survives unless the broker's exact
+    // scrub runs. This test FAILS (the raw token leaks) if `scrub_runtime_output`
+    // is removed, proving the broker layer is load-bearing.
+    let _guard = BearerEnvGuard::set(SENTINEL_RAW_TOKEN);
+
+    let runtime = CannedRuntime::new(broker_only_canary_outcome());
+    let state = test_state().with_runtime(runtime.clone());
+
+    let observation = state
+        .call_tool("jeryu.system.snapshot", snapshot_request())
+        .expect("governed call returns an observation");
+    assert_eq!(runtime.invocation_count(), 1);
+    // The benign array siblings survive untouched.
+    assert_eq!(observation.output["result"]["nodes"][0], "alpha");
+    assert_eq!(observation.output["result"]["nodes"][2], "omega");
+
+    let surface = dump_store_surface(&state);
+    assert!(
+        !surface.contains(SENTINEL_RAW_TOKEN),
+        "raw token only the broker scrub catches leaked into a record: {surface}"
+    );
+    assert!(
+        surface.contains("<redacted>"),
+        "expected the broker-owned scrub marker on the canary value: {surface}"
     );
 }
