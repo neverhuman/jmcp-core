@@ -3,9 +3,7 @@
 use super::*;
 use async_trait::async_trait;
 use chrono::Utc;
-use jmcp_broker::{
-    BrokerError, DiscoveredTool, McpCall, RuntimeHealth, RuntimeOutcome, ToolRuntime,
-};
+use jmcp_broker::{DiscoveredTool, McpCall, RuntimeHealth, RuntimeOutcome, ToolRuntime};
 use jmcp_domain::{Evidence, ToolCallRequest};
 use jmcp_store::SqliteStore;
 use serde_json::json;

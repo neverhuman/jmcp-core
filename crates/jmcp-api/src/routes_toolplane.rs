@@ -15,7 +15,12 @@ pub(crate) use process::*;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::{extract::Path, http::header, response::IntoResponse, Json};
+    use axum::{
+        extract::{Path, State},
+        http::{header, StatusCode},
+        response::IntoResponse,
+        Json,
+    };
     use chrono::Utc;
     use jmcp_app::AppState;
     use jmcp_domain::{
