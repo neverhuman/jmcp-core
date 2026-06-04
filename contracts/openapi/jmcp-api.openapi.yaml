@@ -1,0 +1,2931 @@
+# Contract zone: verified by just contract-drift. Source: crates/jmcp-api/src/routes.rs + jmcp-domain/jcp-core serde types. DO NOT EDIT WITHOUT ROUTE COVERAGE.
+openapi: 3.1.0
+info:
+  title: JMCP API
+  version: 1.0.0
+  summary: Mission control plane HTTP API for the JMCP agent operating system.
+  description: >
+    Authored HTTP contract for the JMCP API served by the `jmcp-api` crate
+    (`crates/jmcp-api/src/routes.rs`). Every path and operation in this document
+    maps to an axum route in `router(state)`; the route-coverage contract test
+    `crates/jmcp-api/tests/openapi_route_coverage.rs` enforces that this document and the router
+    stay in lockstep. Schemas are derived from the Rust serde shapes in
+    `crates/jmcp-domain` and `crates/jcp-core`, including serde field renames
+    (camelCase / snake_case) recorded on each type.
+  license:
+    name: See repository LICENSE policy
+servers:
+  - url: http://127.0.0.1:18877
+    description: Default local API bind (CLAUDE.md JMCP defaults).
+tags:
+  - name: health
+  - name: work-orders
+  - name: capabilities
+  - name: tools
+  - name: ask
+  - name: plans
+  - name: process
+  - name: approvals
+  - name: memory
+  - name: inventory
+  - name: events
+  - name: jitux
+  - name: control-plane
+  - name: autonomy
+  - name: jailgun
+  - name: zyal
+  - name: universe
+paths:
+  /health:
+    get:
+      tags: [health]
+      operationId: getHealth
+      summary: Liveness and system roster.
+      responses:
+        '200':
+          description: Health envelope with JCP protocol version and system roster.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+
+  /jitux/sessions:
+    post:
+      tags: [jitux]
+      operationId: createJituxSession
+      summary: Create a JITUX Mission Deck session and return stream URLs.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateJituxSessionRequest'
+      responses:
+        '200':
+          description: Session identifiers and stream/ws URLs.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateJituxSessionResponse'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /jitux/sessions/{id}/stream:
+    get:
+      tags: [jitux]
+      operationId: jituxSessionStream
+      summary: Server-Sent Events stream of the session ignition frames.
+      description: >
+        SSE stream. Each event uses event name `jitux.frame` with a JSON-encoded
+        `JituxFrame` payload. See `contracts/asyncapi/jmcp-streams.asyncapi.yaml`
+        for the message contract.
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '200':
+          description: SSE stream of JITUX frames.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '404':
+          description: Unknown session id.
+
+  /jitux/sessions/{id}/ws:
+    get:
+      tags: [jitux]
+      operationId: jituxSessionWs
+      summary: WebSocket upgrade that replays the session ignition frames.
+      description: >
+        HTTP upgrade to a WebSocket. Each text message is a JSON-encoded
+        `JituxFrame`. See `contracts/asyncapi/jmcp-streams.asyncapi.yaml` for
+        the message contract.
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '101':
+          description: Switching Protocols (WebSocket upgrade).
+        '404':
+          description: Unknown session id.
+
+  /jitux/sessions/{id}/action:
+    post:
+      tags: [jitux]
+      operationId: jituxSessionAction
+      summary: Preview a JITUX prepared action (preview-only, never commits).
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JituxActionRequest'
+      responses:
+        '200':
+          description: Action preview descriptor.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JituxActionPreview'
+        '404':
+          description: Unknown session id.
+
+  /systems:
+    get:
+      tags: [health]
+      operationId: listSystems
+      summary: System health roster.
+      responses:
+        '200':
+          description: List of system status records.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SystemStatus'
+
+  /control-plane:
+    get:
+      tags: [control-plane]
+      operationId: getControlPlane
+      summary: Control-plane summary (event bus, repos, workcells, policy).
+      responses:
+        '200':
+          description: Control-plane summary.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControlPlaneSummary'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /capabilities:
+    get:
+      tags: [capabilities]
+      operationId: listCapabilities
+      summary: List capability cards.
+      responses:
+        '200':
+          description: Capability cards.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CapabilityCard'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /capabilities/refresh:
+    post:
+      tags: [capabilities]
+      operationId: refreshCapabilities
+      summary: Re-derive capability cards from adapters and return the fresh set.
+      responses:
+        '200':
+          description: Refreshed capability cards.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CapabilityCard'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /tools/{id}/dry-run:
+    post:
+      tags: [tools]
+      operationId: dryRunTool
+      summary: Plan and dry-run a capability without applying side effects.
+      parameters:
+        - $ref: '#/components/parameters/ToolId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ToolCallRequest'
+      responses:
+        '200':
+          description: Tool observation for the dry-run.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ToolObservation'
+        '400':
+          $ref: '#/components/responses/PlainError'
+
+  /tools/{id}/call:
+    post:
+      tags: [tools]
+      operationId: callTool
+      summary: Invoke a capability subject to risk/lease/approval policy.
+      parameters:
+        - $ref: '#/components/parameters/ToolId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ToolCallRequest'
+      responses:
+        '200':
+          description: >
+            Tool observation. A denied or escalated call still returns 200 with a
+            `status` of `denied`/`quarantined`; inspect the observation status.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ToolObservation'
+        '400':
+          $ref: '#/components/responses/PlainError'
+
+  /tool-calls:
+    get:
+      tags: [tools]
+      operationId: listToolCalls
+      summary: Tool-call ledger (plans, observations, escalations).
+      responses:
+        '200':
+          description: Tool-call ledger.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ToolCallLedger'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /ask:
+    post:
+      tags: [ask]
+      operationId: ask
+      summary: Route a question through the broker and return an answer.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AskRequest'
+      responses:
+        '200':
+          description: Routed answer with observations and evidence.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AskResponse'
+        '400':
+          $ref: '#/components/responses/PlainError'
+
+  /ask/code:
+    post:
+      tags: [ask]
+      operationId: askCode
+      summary: Ask with the code ask-kind forced (routes to codegraph).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AskRequest'
+      responses:
+        '200':
+          description: Routed code answer with observations and evidence.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AskResponse'
+        '400':
+          $ref: '#/components/responses/PlainError'
+
+  /plans:
+    get:
+      tags: [plans]
+      operationId: listPlans
+      summary: List plan DAGs.
+      responses:
+        '200':
+          description: Plan DAGs.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PlanDAG'
+        '500':
+          $ref: '#/components/responses/PlainError'
+    post:
+      tags: [plans]
+      operationId: createPlan
+      summary: Create a plan DAG from an objective and ordered steps.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlanRequest'
+      responses:
+        '200':
+          description: Created plan DAG.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanDAG'
+        '400':
+          $ref: '#/components/responses/PlainError'
+
+  /plans/{id}/execute:
+    post:
+      tags: [plans]
+      operationId: executePlan
+      summary: Execute a plan DAG.
+      parameters:
+        - $ref: '#/components/parameters/Uuid'
+      responses:
+        '200':
+          description: Updated plan DAG after execution.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanDAG'
+        '400':
+          $ref: '#/components/responses/PlainError'
+
+  /plans/{id}/stream:
+    get:
+      tags: [plans]
+      operationId: streamPlan
+      summary: SSE stream emitting the current plan DAG snapshot.
+      description: >
+        SSE stream. Emits a single event named `jmcp.plan` whose data is the
+        JSON-encoded `PlanDAG`, or `{ "error": "plan not found: <id>" }` when the
+        plan is unknown. See `contracts/asyncapi/jmcp-streams.asyncapi.yaml`.
+      parameters:
+        - $ref: '#/components/parameters/Uuid'
+      responses:
+        '200':
+          description: SSE stream of the plan snapshot.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+
+  /plans/{id}/cancel:
+    post:
+      tags: [plans]
+      operationId: cancelPlan
+      summary: Cancel a plan DAG.
+      parameters:
+        - $ref: '#/components/parameters/Uuid'
+      responses:
+        '200':
+          description: Updated plan DAG after cancellation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanDAG'
+        '400':
+          $ref: '#/components/responses/PlainError'
+
+  /memory/query:
+    post:
+      tags: [memory]
+      operationId: queryMemory
+      summary: Query memory records by scope and promotion state.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemoryQuery'
+      responses:
+        '200':
+          description: Matching memory records.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/MemoryRecord'
+        '400':
+          $ref: '#/components/responses/PlainError'
+
+  /memory/search:
+    post:
+      tags: [memory]
+      operationId: searchMemory
+      summary: Search memory records by query, scope, and promotion state.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemoryQuery'
+      responses:
+        '200':
+          description: Matching memory records.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/MemoryRecord'
+        '400':
+          $ref: '#/components/responses/PlainError'
+
+  /memory/context-pack:
+    post:
+      tags: [memory]
+      operationId: createMemoryContextPack
+      summary: Build a scoped memory context pack with source evidence.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemoryQuery'
+      responses:
+        '200':
+          description: Memory context pack.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryContextPack'
+        '400':
+          $ref: '#/components/responses/PlainError'
+
+  /memory/maintenance/run:
+    post:
+      tags: [memory]
+      operationId: runMemoryMaintenance
+      summary: Run memory lifecycle maintenance and return the report.
+      responses:
+        '200':
+          description: Memory maintenance report.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryMaintenanceReport'
+        '400':
+          $ref: '#/components/responses/PlainError'
+
+  /memory/proposals:
+    get:
+      tags: [memory]
+      operationId: listMemoryProposals
+      summary: List memory proposals.
+      responses:
+        '200':
+          description: Memory proposals.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/MemoryProposal'
+        '500':
+          $ref: '#/components/responses/PlainError'
+    post:
+      tags: [memory]
+      operationId: proposeMemory
+      summary: Submit a memory proposal.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemoryProposal'
+      responses:
+        '200':
+          description: Stored memory proposal.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryProposal'
+        '400':
+          $ref: '#/components/responses/PlainError'
+
+  /memory/proposals/{id}/promote:
+    post:
+      tags: [memory]
+      operationId: promoteMemoryProposal
+      summary: Promote a memory proposal after evidence and poisoning checks.
+      parameters:
+        - $ref: '#/components/parameters/Uuid'
+      responses:
+        '200':
+          description: Promoted memory record.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryRecord'
+        '400':
+          $ref: '#/components/responses/PlainError'
+
+  /memory/proposals/{id}/quarantine:
+    post:
+      tags: [memory]
+      operationId: quarantineMemoryProposal
+      summary: Quarantine a memory proposal with diagnostic evidence.
+      parameters:
+        - $ref: '#/components/parameters/Uuid'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemoryQuarantineRequest'
+      responses:
+        '200':
+          description: Memory quarantine record.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryQuarantineRecord'
+        '400':
+          $ref: '#/components/responses/PlainError'
+
+  /zyal/status:
+    get:
+      tags: [zyal]
+      operationId: getZyalStatus
+      summary: ZYAL adapter status snapshot.
+      responses:
+        '200':
+          description: ZYAL status payload (adapter-defined JSON object).
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /zyal/manifests:
+    get:
+      tags: [zyal]
+      operationId: listZyalManifests
+      summary: List dynamically loaded ZYAL manifests.
+      responses:
+        '200':
+          description: ZYAL manifest catalog.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ZyalManifestCatalog'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /zyal/manifests/{id}:
+    get:
+      tags: [zyal]
+      operationId: getZyalManifest
+      summary: Get one dynamically loaded ZYAL manifest.
+      parameters:
+        - $ref: '#/components/parameters/StringId'
+      responses:
+        '200':
+          description: ZYAL manifest detail.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ZyalManifest'
+        '400':
+          $ref: '#/components/responses/PlainError'
+
+  /zyal/manifests/{id}/plan:
+    post:
+      tags: [zyal]
+      operationId: planZyalManifest
+      summary: Dry-run a ZYAL manifest through the governed tool broker.
+      parameters:
+        - $ref: '#/components/parameters/StringId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AutonomousActionOverrides'
+      responses:
+        '200':
+          description: Dry-run tool observation for the manifest.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ToolObservation'
+        '400':
+          $ref: '#/components/responses/PlainError'
+
+  /zyal/manifests/{id}/run:
+    post:
+      tags: [zyal]
+      operationId: runZyalManifest
+      summary: Submit a ZYAL manifest as a signed work order.
+      parameters:
+        - $ref: '#/components/parameters/StringId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AutonomousActionOverrides'
+      responses:
+        '200':
+          description: Created ZYAL work order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkOrder'
+        '400':
+          $ref: '#/components/responses/PlainError'
+
+  /jailgun/status:
+    get:
+      tags: [jailgun]
+      operationId: getJailgunStatus
+      summary: Jailgun registration status (unconfigured shape when not set up).
+      responses:
+        '200':
+          description: >
+            Jailgun registration when configured, otherwise the typed
+            unconfigured shape with `tokenPresent=false` and a degraded run state.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/JailgunRegistration'
+                  - $ref: '#/components/schemas/JailgunUnconfiguredStatus'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /jailgun/setup:
+    post:
+      tags: [jailgun]
+      operationId: setupJailgun
+      summary: Register a Jailgun endpoint after probing it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JailgunSetupRequest'
+      responses:
+        '200':
+          description: Registration plus redacted shell exports.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JailgunSetupResponse'
+        '400':
+          $ref: '#/components/responses/PlainError'
+        '502':
+          $ref: '#/components/responses/PlainError'
+
+  /process-observations:
+    get:
+      tags: [process]
+      operationId: listProcessObservations
+      summary: List process observations.
+      responses:
+        '200':
+          description: Process observations.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ProcessObservation'
+        '500':
+          $ref: '#/components/responses/PlainError'
+    post:
+      tags: [process]
+      operationId: recordProcessObservation
+      summary: Record a process observation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProcessObservation'
+      responses:
+        '200':
+          description: Stored process observation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProcessObservation'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /fleet-board:
+    get:
+      tags: [control-plane]
+      operationId: getFleetBoard
+      summary: Read-only fleet board payload (degraded shape when unavailable).
+      responses:
+        '200':
+          description: >
+            Fleet-board payload. When the underlying file is missing or malformed,
+            a degraded payload with an explanatory `generatedAtNote` is returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FleetBoardPayload'
+
+  /microtasks:
+    get:
+      tags: [autonomy]
+      operationId: listMicrotasks
+      summary: List the deterministic microtask catalog.
+      responses:
+        '200':
+          description: Microtask cards.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/MicrotaskCard'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /microtasks/queue:
+    get:
+      tags: [autonomy]
+      operationId: listMicrotaskQueue
+      summary: List microtask-derived work orders.
+      responses:
+        '200':
+          description: Work orders queued from microtasks.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/WorkOrder'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /microtasks/{id}/submit:
+    post:
+      tags: [autonomy]
+      operationId: submitMicrotask
+      summary: Submit a microtask as a signed work order.
+      parameters:
+        - $ref: '#/components/parameters/StringId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MicrotaskOverrides'
+      responses:
+        '200':
+          description: Created work order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkOrder'
+        '400':
+          $ref: '#/components/responses/PlainError'
+
+  /autonomous-actions:
+    get:
+      tags: [autonomy]
+      operationId: listAutonomousActions
+      summary: List full-auto autonomous action cards.
+      responses:
+        '200':
+          description: Autonomous action cards.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AutonomousActionCard'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /autonomous-actions/{id}/submit:
+    post:
+      tags: [autonomy]
+      operationId: submitAutonomousAction
+      summary: Submit an autonomous action as a signed work order.
+      parameters:
+        - $ref: '#/components/parameters/StringId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AutonomousActionOverrides'
+      responses:
+        '200':
+          description: Created work order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkOrder'
+        '400':
+          $ref: '#/components/responses/PlainError'
+
+  /autonomous-actions/{id}/queue-microtasks:
+    post:
+      tags: [autonomy]
+      operationId: queueAutonomousActionMicrotasks
+      summary: Queue an autonomous action's child microtasks as work orders.
+      parameters:
+        - $ref: '#/components/parameters/StringId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MicrotaskOverrides'
+      responses:
+        '200':
+          description: Child work orders.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/WorkOrder'
+        '400':
+          $ref: '#/components/responses/PlainError'
+
+  /work-orders:
+    get:
+      tags: [work-orders]
+      operationId: listWorkOrders
+      summary: List work orders.
+      responses:
+        '200':
+          description: Work orders.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/WorkOrder'
+        '500':
+          $ref: '#/components/responses/PlainError'
+    post:
+      tags: [work-orders]
+      operationId: submitWorkOrder
+      summary: Submit a signed JCP envelope as a work order.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Envelope'
+      responses:
+        '200':
+          description: Created work order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkOrder'
+        '400':
+          $ref: '#/components/responses/PlainError'
+
+  /work-orders/{id}:
+    get:
+      tags: [work-orders]
+      operationId: getWorkOrder
+      summary: Fetch a work order by id.
+      parameters:
+        - $ref: '#/components/parameters/Uuid'
+      responses:
+        '200':
+          description: The work order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkOrder'
+        '404':
+          $ref: '#/components/responses/PlainError'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /approvals:
+    get:
+      tags: [approvals]
+      operationId: listApprovals
+      summary: List approvals.
+      responses:
+        '200':
+          description: Approvals.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Approval'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /approval-challenges:
+    get:
+      tags: [approvals]
+      operationId: listApprovalChallenges
+      summary: List approval challenges.
+      responses:
+        '200':
+          description: Approval challenges.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ApprovalChallenge'
+        '500':
+          $ref: '#/components/responses/PlainError'
+    post:
+      tags: [approvals]
+      operationId: createApprovalChallenge
+      summary: Create a local approval challenge for a work order.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateApprovalChallengeRequest'
+      responses:
+        '200':
+          description: Created approval challenge (token returned out of band).
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/PlainError'
+
+  /approvals/approve:
+    post:
+      tags: [approvals]
+      operationId: approveToken
+      summary: Approve a work order by approval token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApprovalTokenRequest'
+      responses:
+        '200':
+          description: Approval outcome.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '403':
+          $ref: '#/components/responses/PlainError'
+        '404':
+          $ref: '#/components/responses/PlainError'
+        '409':
+          $ref: '#/components/responses/PlainError'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /approvals/deny:
+    post:
+      tags: [approvals]
+      operationId: denyToken
+      summary: Deny a work order by approval token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApprovalTokenRequest'
+      responses:
+        '200':
+          description: Approval outcome.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '403':
+          $ref: '#/components/responses/PlainError'
+        '404':
+          $ref: '#/components/responses/PlainError'
+        '409':
+          $ref: '#/components/responses/PlainError'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /approvals/decisions:
+    post:
+      tags: [approvals]
+      operationId: decideToken
+      summary: Decide a work order (approve or reject) by approval token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApprovalDecisionRequest'
+      responses:
+        '200':
+          description: Approval outcome.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '403':
+          $ref: '#/components/responses/PlainError'
+        '404':
+          $ref: '#/components/responses/PlainError'
+        '409':
+          $ref: '#/components/responses/PlainError'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /leases:
+    get:
+      tags: [work-orders]
+      operationId: listLeases
+      summary: List active leases.
+      responses:
+        '200':
+          description: Leases.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Lease'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /evidence:
+    get:
+      tags: [work-orders]
+      operationId: listEvidence
+      summary: List captured evidence.
+      responses:
+        '200':
+          description: Evidence entries.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Evidence'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /voice-sessions:
+    get:
+      tags: [process]
+      operationId: listVoiceSessions
+      summary: List voice sessions.
+      responses:
+        '200':
+          description: Voice sessions.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/VoiceSession'
+        '500':
+          $ref: '#/components/responses/PlainError'
+    post:
+      tags: [process]
+      operationId: recordVoiceSession
+      summary: Record a voice session.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VoiceSession'
+      responses:
+        '200':
+          description: Stored voice session.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VoiceSession'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /voice-text:
+    get:
+      tags: [process]
+      operationId: listVoiceText
+      summary: List voice sessions (alias of /voice-sessions).
+      responses:
+        '200':
+          description: Voice sessions.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/VoiceSession'
+        '500':
+          $ref: '#/components/responses/PlainError'
+    post:
+      tags: [process]
+      operationId: recordVoiceText
+      summary: Record a voice session (alias of /voice-sessions).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VoiceSession'
+      responses:
+        '200':
+          description: Stored voice session.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VoiceSession'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /attention-packets:
+    get:
+      tags: [process]
+      operationId: listAttentionPackets
+      summary: List attention packets (inbox).
+      responses:
+        '200':
+          description: Attention packets.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AttentionPacket'
+        '500':
+          $ref: '#/components/responses/PlainError'
+    post:
+      tags: [process]
+      operationId: recordAttentionPacket
+      summary: Record an attention packet.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AttentionPacket'
+      responses:
+        '200':
+          description: Stored attention packet.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttentionPacket'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /attention-inbox:
+    get:
+      tags: [process]
+      operationId: listAttentionInbox
+      summary: List attention packets (alias of /attention-packets).
+      responses:
+        '200':
+          description: Attention packets.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AttentionPacket'
+        '500':
+          $ref: '#/components/responses/PlainError'
+    post:
+      tags: [process]
+      operationId: recordAttentionInbox
+      summary: Record an attention packet (alias of /attention-packets).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AttentionPacket'
+      responses:
+        '200':
+          description: Stored attention packet.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttentionPacket'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /attention:
+    get:
+      tags: [process]
+      operationId: listAttention
+      summary: List attention packets (alias of /attention-packets).
+      responses:
+        '200':
+          description: Attention packets.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AttentionPacket'
+        '500':
+          $ref: '#/components/responses/PlainError'
+    post:
+      tags: [process]
+      operationId: recordAttention
+      summary: Record an attention packet (alias of /attention-packets).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AttentionPacket'
+      responses:
+        '200':
+          description: Stored attention packet.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttentionPacket'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /memory-records:
+    get:
+      tags: [memory]
+      operationId: listMemoryRecords
+      summary: List memory records.
+      responses:
+        '200':
+          description: Memory records.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/MemoryRecord'
+        '500':
+          $ref: '#/components/responses/PlainError'
+    post:
+      tags: [memory]
+      operationId: recordMemoryRecord
+      summary: Record a memory record.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemoryRecord'
+      responses:
+        '200':
+          description: Stored memory record.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryRecord'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /memory-proposals:
+    get:
+      tags: [memory]
+      operationId: listMemoryProposalsRecords
+      summary: List memory records (alias of /memory-records).
+      responses:
+        '200':
+          description: Memory records.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/MemoryRecord'
+        '500':
+          $ref: '#/components/responses/PlainError'
+    post:
+      tags: [memory]
+      operationId: recordMemoryProposalRecord
+      summary: Record a memory record (alias of /memory-records).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemoryRecord'
+      responses:
+        '200':
+          description: Stored memory record.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryRecord'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /memory:
+    get:
+      tags: [memory]
+      operationId: listMemory
+      summary: List memory records (alias of /memory-records).
+      responses:
+        '200':
+          description: Memory records.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/MemoryRecord'
+        '500':
+          $ref: '#/components/responses/PlainError'
+    post:
+      tags: [memory]
+      operationId: recordMemory
+      summary: Record a memory record (alias of /memory-records).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemoryRecord'
+      responses:
+        '200':
+          description: Stored memory record.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryRecord'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /inventory-cards:
+    get:
+      tags: [inventory]
+      operationId: listInventoryCards
+      summary: List inventory cards.
+      responses:
+        '200':
+          description: Inventory cards.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/InventoryCard'
+        '500':
+          $ref: '#/components/responses/PlainError'
+    post:
+      tags: [inventory]
+      operationId: recordInventoryCard
+      summary: Record an inventory card.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InventoryCard'
+      responses:
+        '200':
+          description: Stored inventory card.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InventoryCard'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /inventory:
+    get:
+      tags: [inventory]
+      operationId: listInventory
+      summary: List inventory cards (alias of /inventory-cards).
+      responses:
+        '200':
+          description: Inventory cards.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/InventoryCard'
+        '500':
+          $ref: '#/components/responses/PlainError'
+    post:
+      tags: [inventory]
+      operationId: recordInventory
+      summary: Record an inventory card (alias of /inventory-cards).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InventoryCard'
+      responses:
+        '200':
+          description: Stored inventory card.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InventoryCard'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /promotion-decisions:
+    get:
+      tags: [inventory]
+      operationId: listPromotionDecisions
+      summary: List promotion decisions.
+      responses:
+        '200':
+          description: Promotion decisions.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PromotionDecision'
+        '500':
+          $ref: '#/components/responses/PlainError'
+    post:
+      tags: [inventory]
+      operationId: recordPromotionDecision
+      summary: Record a promotion decision.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PromotionDecision'
+      responses:
+        '200':
+          description: Stored promotion decision.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PromotionDecision'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /universe:
+    get:
+      tags: [universe]
+      operationId: getUniverse
+      summary: Composed universe view (systems, services, work orders, leases, ecosystem).
+      responses:
+        '200':
+          description: >
+            Composed universe payload. Degraded ecosystem state is surfaced inline
+            rather than failing the request.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+
+  /incidents:
+    get:
+      tags: [process]
+      operationId: listIncidents
+      summary: List incident records.
+      responses:
+        '200':
+          description: Incident records.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/IncidentRecord'
+        '500':
+          $ref: '#/components/responses/PlainError'
+    post:
+      tags: [process]
+      operationId: recordIncident
+      summary: Record an incident record.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IncidentRecord'
+      responses:
+        '200':
+          description: Stored incident record.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IncidentRecord'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /adapters:
+    get:
+      tags: [health]
+      operationId: listAdapters
+      summary: Adapter service cards and health.
+      responses:
+        '200':
+          description: Adapter service cards and health snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdaptersResponse'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /ecosystem:
+    get:
+      tags: [universe]
+      operationId: getEcosystem
+      summary: Jeryu ecosystem snapshot (degraded shape when unreachable).
+      responses:
+        '200':
+          description: >
+            Ecosystem snapshot. When Jeryu is unreachable a degraded snapshot with
+            a concrete `degradedReason` is returned instead of failing.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+
+  /effects:
+    get:
+      tags: [work-orders]
+      operationId: listEffects
+      summary: Effect ledger entries.
+      responses:
+        '200':
+          description: Effect ledger entries.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EffectLedgerEntry'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /replay:
+    get:
+      tags: [work-orders]
+      operationId: getReplaySummary
+      summary: Replay summary.
+      responses:
+        '200':
+          description: Replay summary (object payload).
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '500':
+          $ref: '#/components/responses/PlainError'
+    post:
+      tags: [work-orders]
+      operationId: replayNow
+      summary: Rebuild state from events and return the replay checkpoint.
+      responses:
+        '200':
+          description: Replay checkpoint.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReplayCheckpoint'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /events:
+    get:
+      tags: [events]
+      operationId: streamEvents
+      summary: SSE stream of event-log batches.
+      description: >
+        SSE stream. Each tick emits an event named `jmcp.events` whose data is a
+        JSON array of event-log entries newer than the `after` cursor. See
+        `contracts/asyncapi/jmcp-streams.asyncapi.yaml` for the message contract.
+      parameters:
+        - name: after
+          in: query
+          required: false
+          description: Only stream events with id greater than this cursor.
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: SSE stream of event batches.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+
+components:
+  parameters:
+    Uuid:
+      name: id
+      in: path
+      required: true
+      description: Resource UUID.
+      schema:
+        type: string
+        format: uuid
+    StringId:
+      name: id
+      in: path
+      required: true
+      description: Catalog identifier (string key).
+      schema:
+        type: string
+    ToolId:
+      name: id
+      in: path
+      required: true
+      description: Capability id.
+      schema:
+        type: string
+    SessionId:
+      name: id
+      in: path
+      required: true
+      description: JITUX session id (for example `jitux_<uuid>`).
+      schema:
+        type: string
+
+  responses:
+    PlainError:
+      description: >
+        Typed error. The body is a plain-text concrete message produced by the
+        handler (axum returns the error string as the response body).
+      content:
+        text/plain:
+          schema:
+            type: string
+
+  schemas:
+    # ---- jcp-core (Envelope) ----
+    Envelope:
+      type: object
+      description: Signed JCP envelope (crates/jcp-core/src/lib.rs Envelope). snake_case fields.
+      required: [jcp_version, transport_profile, id, subject, issued_at, kind, payload_hash, payload]
+      properties:
+        jcp_version: { type: string }
+        transport_profile: { type: string }
+        id: { type: string, format: uuid }
+        subject:
+          type: string
+          description: Wire subject `tenant/service/entity`.
+        issued_at: { type: string, format: date-time }
+        kind: { type: string }
+        payload_hash:
+          type: string
+          description: "`sha256:<hex>` digest of the payload."
+        payload: {}
+        signature:
+          oneOf:
+            - $ref: '#/components/schemas/Signature'
+            - type: 'null'
+    Signature:
+      type: object
+      required: [alg, key_id, value]
+      properties:
+        alg: { type: string }
+        key_id: { type: string }
+        value: { type: string }
+        public_key: { type: string }
+
+    # ---- Work orders & primitives (jmcp-domain/src/lib.rs) ----
+    WorkOrderStatus:
+      type: string
+      description: serde default (PascalCase variant names).
+      enum: [Submitted, Leased, AwaitingApproval, Approved, Completed, Failed, Cancelled]
+    WorkOrder:
+      type: object
+      required: [id, subject, task, status, evidence, attention, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        subject: { type: string }
+        task: { $ref: '#/components/schemas/Task' }
+        status: { $ref: '#/components/schemas/WorkOrderStatus' }
+        evidence:
+          type: array
+          items: { $ref: '#/components/schemas/Evidence' }
+        attention:
+          type: array
+          items: { $ref: '#/components/schemas/Attention' }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    Task:
+      type: object
+      required: [kind, payload]
+      properties:
+        kind: { type: string }
+        payload: {}
+    Lease:
+      type: object
+      required: [work_order_id, holder, expires_at]
+      properties:
+        work_order_id: { type: string, format: uuid }
+        holder: { type: string }
+        expires_at: { type: string, format: date-time }
+    Approval:
+      type: object
+      required: [work_order_id, approver, expires_at]
+      properties:
+        work_order_id: { type: string, format: uuid }
+        approver: { type: string }
+        expires_at: { type: string, format: date-time }
+        decision:
+          oneOf:
+            - $ref: '#/components/schemas/ApprovalDecision'
+            - type: 'null'
+    ApprovalDecision:
+      type: string
+      description: serde default (PascalCase).
+      enum: [Approved, Rejected]
+    ApprovalChannel:
+      type: string
+      enum: [local, telegram]
+    ApprovalChallengeState:
+      type: string
+      enum: [pending, approved, rejected, expired]
+    ApprovalChallenge:
+      type: object
+      required: [id, work_order_id, approver, channel, token_hash, expires_at, state, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        work_order_id: { type: string, format: uuid }
+        approver: { type: string }
+        channel: { $ref: '#/components/schemas/ApprovalChannel' }
+        target_user_id:
+          oneOf: [{ type: integer, format: int64 }, { type: 'null' }]
+        target_chat_id:
+          oneOf: [{ type: integer, format: int64 }, { type: 'null' }]
+        token_hash: { type: string }
+        expires_at: { type: string, format: date-time }
+        state: { $ref: '#/components/schemas/ApprovalChallengeState' }
+        decision:
+          oneOf:
+            - $ref: '#/components/schemas/ApprovalDecision'
+            - type: 'null'
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    Evidence:
+      type: object
+      required: [kind, uri, captured_at]
+      properties:
+        kind: { type: string }
+        uri: { type: string }
+        captured_at: { type: string, format: date-time }
+    Attention:
+      type: object
+      required: [level, reason]
+      properties:
+        level: { $ref: '#/components/schemas/AttentionLevel' }
+        reason: { type: string }
+    AttentionLevel:
+      type: string
+      description: serde default (PascalCase).
+      enum: [Info, Warn, Page]
+    HealthLevel:
+      type: string
+      enum: [nominal, watch, degraded, blocked]
+    SystemStatus:
+      type: object
+      required: [name, role, health, jcp, latency]
+      properties:
+        name: { type: string }
+        role: { type: string }
+        health: { $ref: '#/components/schemas/HealthLevel' }
+        jcp: { type: string }
+        latency: { type: string }
+    AdapterHealth:
+      type: object
+      required: [name, health, detail, checked_at]
+      properties:
+        name: { type: string }
+        health: { $ref: '#/components/schemas/HealthLevel' }
+        endpoint:
+          oneOf: [{ type: string }, { type: 'null' }]
+        detail: { type: string }
+        checked_at: { type: string, format: date-time }
+    ServiceCard:
+      type: object
+      required: [name, version, subjects, capabilities]
+      properties:
+        name: { type: string }
+        version: { type: string }
+        subjects:
+          type: array
+          items: { type: string }
+        capabilities:
+          type: array
+          items: { type: string }
+    EffectStatus:
+      type: string
+      enum: [pending, applied, failed, replayed]
+    EffectLedgerEntry:
+      type: object
+      required: [id, work_order_id, lease_holder, effect_kind, status, recorded_at]
+      properties:
+        id: { type: string, format: uuid }
+        work_order_id: { type: string, format: uuid }
+        lease_holder: { type: string }
+        effect_kind: { type: string }
+        status: { $ref: '#/components/schemas/EffectStatus' }
+        evidence_uri:
+          oneOf: [{ type: string }, { type: 'null' }]
+        recorded_at: { type: string, format: date-time }
+    ReplayCheckpoint:
+      type: object
+      required: [id, last_event_id, rebuilt_work_orders, side_effects_reissued, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        last_event_id: { type: integer, format: int64 }
+        rebuilt_work_orders: { type: integer, minimum: 0 }
+        side_effects_reissued: { type: boolean }
+        created_at: { type: string, format: date-time }
+
+    # ---- Toolplane (jmcp-domain/src/toolplane.rs) — camelCase ----
+    RiskTier:
+      type: string
+      enum: [r0, r1, r2, r3, r4, r5]
+    CapabilityTransport:
+      type: string
+      enum: [internal, rest, mcp, cli, pty, workflow, filesystem]
+    CapabilityAuth:
+      type: string
+      enum: [none, local_config, environment_secret, external_token, human_approval]
+    SideEffectClass:
+      type: string
+      enum: [none, read_only, scratch, repo_mutation, external_mutation, privileged_mutation]
+    EscalationRequirement:
+      type: object
+      required: [leaseRequired, approvalRequired, explicitHumanApproval, budgetRequired, proofRequired, rollbackRequired]
+      properties:
+        leaseRequired: { type: boolean }
+        approvalRequired: { type: boolean }
+        explicitHumanApproval: { type: boolean }
+        budgetRequired: { type: boolean }
+        proofRequired: { type: boolean }
+        rollbackRequired: { type: boolean }
+    CapabilityExample:
+      type: object
+      required: [label, input, expectedEvidence]
+      properties:
+        label: { type: string }
+        input: {}
+        expectedEvidence:
+          type: array
+          items: { type: string }
+    CapabilityCard:
+      type: object
+      required: [id, name, owner, provider, description, transport, riskTier, schema, cost, latency, health, auth, sideEffects, escalation, examples, source, updatedAt]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        owner: { type: string }
+        provider: { type: string }
+        description: { type: string }
+        transport: { $ref: '#/components/schemas/CapabilityTransport' }
+        riskTier: { $ref: '#/components/schemas/RiskTier' }
+        schema: {}
+        cost: { type: string }
+        latency: { type: string }
+        health: { $ref: '#/components/schemas/HealthLevel' }
+        auth: { $ref: '#/components/schemas/CapabilityAuth' }
+        sideEffects: { $ref: '#/components/schemas/SideEffectClass' }
+        escalation: { $ref: '#/components/schemas/EscalationRequirement' }
+        examples:
+          type: array
+          items: { $ref: '#/components/schemas/CapabilityExample' }
+        source: { type: string }
+        updatedAt: { type: string, format: date-time }
+    ToolCallMode:
+      type: string
+      enum: [dry_run, invoke]
+    ToolCallStatus:
+      type: string
+      enum: [planned, dry_run_ready, completed, denied, quarantined, failed, cancelled]
+    ToolCallRequest:
+      type: object
+      description: serde default + camelCase. All fields optional (serde default).
+      properties:
+        input:
+          description: Capability input payload (defaults to JSON null).
+        reason:
+          oneOf: [{ type: string }, { type: 'null' }]
+        leaseHolder:
+          oneOf: [{ type: string }, { type: 'null' }]
+        idempotencyKey:
+          oneOf: [{ type: string }, { type: 'null' }]
+    ToolCallPlan:
+      type: object
+      required: [id, capabilityId, mode, input, riskTier, requiresApproval, leaseRequired, replaySafe, status, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        capabilityId: { type: string }
+        mode: { $ref: '#/components/schemas/ToolCallMode' }
+        input: {}
+        riskTier: { $ref: '#/components/schemas/RiskTier' }
+        requiresApproval: { type: boolean }
+        leaseRequired: { type: boolean }
+        replaySafe: { type: boolean }
+        idempotencyKey:
+          oneOf: [{ type: string }, { type: 'null' }]
+        status: { $ref: '#/components/schemas/ToolCallStatus' }
+        createdAt: { type: string, format: date-time }
+    ToolObservation:
+      type: object
+      required: [id, callId, capabilityId, mode, status, output, evidence, redacted, replaySafe, observedAt]
+      properties:
+        id: { type: string, format: uuid }
+        callId: { type: string, format: uuid }
+        capabilityId: { type: string }
+        mode: { $ref: '#/components/schemas/ToolCallMode' }
+        status: { $ref: '#/components/schemas/ToolCallStatus' }
+        output: {}
+        evidence:
+          type: array
+          items: { $ref: '#/components/schemas/Evidence' }
+        redacted: { type: boolean }
+        replaySafe: { type: boolean }
+        diagnosticClass:
+          oneOf: [{ type: string }, { type: 'null' }]
+        observedAt: { type: string, format: date-time }
+    EscalationPacket:
+      type: object
+      required: [id, title, reason, riskTier, requestedApproval, evidence, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        reason: { type: string }
+        riskTier: { $ref: '#/components/schemas/RiskTier' }
+        requestedApproval: { type: boolean }
+        rollbackPlan:
+          oneOf: [{ type: string }, { type: 'null' }]
+        evidence:
+          type: array
+          items: { $ref: '#/components/schemas/Evidence' }
+        createdAt: { type: string, format: date-time }
+    ToolCallLedger:
+      type: object
+      description: >
+        Aggregate ledger returned by GET /tool-calls. Field set is broker-defined;
+        observed keys are plans, observations, and escalations.
+      properties:
+        plans:
+          type: array
+          items: { $ref: '#/components/schemas/ToolCallPlan' }
+        observations:
+          type: array
+          items: { $ref: '#/components/schemas/ToolObservation' }
+        escalations:
+          type: array
+          items: { $ref: '#/components/schemas/EscalationPacket' }
+      additionalProperties: true
+
+    # ---- Ask (jmcp-domain/src/toolplane.rs) — camelCase ----
+    AskKind:
+      type: string
+      enum: [general, code, standards, plan, synthesis]
+    AskRequest:
+      type: object
+      description: serde default + camelCase. All fields optional via serde default.
+      properties:
+        question: { type: string }
+        kind:
+          oneOf:
+            - $ref: '#/components/schemas/AskKind'
+            - type: 'null'
+        subject:
+          oneOf: [{ type: string }, { type: 'null' }]
+        context:
+          description: Free-form context object (defaults to JSON null).
+    AskRoute:
+      type: object
+      required: [primary, alternates, reason]
+      properties:
+        primary: { type: string }
+        alternates:
+          type: array
+          items: { type: string }
+        reason: { type: string }
+    AskResponse:
+      type: object
+      required: [id, request, route, answer, confidence, observations, evidence, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        request: { $ref: '#/components/schemas/AskRequest' }
+        route: { $ref: '#/components/schemas/AskRoute' }
+        answer: { type: string }
+        confidence: { type: string }
+        observations:
+          type: array
+          items: { $ref: '#/components/schemas/ToolObservation' }
+        evidence:
+          type: array
+          items: { $ref: '#/components/schemas/Evidence' }
+        createdAt: { type: string, format: date-time }
+
+    # ---- Plans (jmcp-domain/src/toolplane.rs) — camelCase ----
+    PlanStatus:
+      type: string
+      enum: [draft, ready, executing, completed, cancelled, failed, denied]
+    PlanStepStatus:
+      type: string
+      enum: [pending, ready, running, completed, blocked, cancelled, failed]
+    PlanNode:
+      type: object
+      required: [id, title, riskTier, status, requiresApproval, dependsOn]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        capabilityId:
+          oneOf: [{ type: string }, { type: 'null' }]
+        riskTier: { $ref: '#/components/schemas/RiskTier' }
+        status: { $ref: '#/components/schemas/PlanStepStatus' }
+        requiresApproval: { type: boolean }
+        dependsOn:
+          type: array
+          items: { type: string }
+    PlanEdge:
+      type: object
+      required: [from, to]
+      properties:
+        from: { type: string }
+        to: { type: string }
+    PlanDAG:
+      type: object
+      required: [id, title, objective, status, riskTier, nodes, edges, evidence, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        objective: { type: string }
+        status: { $ref: '#/components/schemas/PlanStatus' }
+        riskTier: { $ref: '#/components/schemas/RiskTier' }
+        nodes:
+          type: array
+          items: { $ref: '#/components/schemas/PlanNode' }
+        edges:
+          type: array
+          items: { $ref: '#/components/schemas/PlanEdge' }
+        evidence:
+          type: array
+          items: { $ref: '#/components/schemas/Evidence' }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    PlanRequest:
+      type: object
+      description: serde default + camelCase.
+      properties:
+        title: { type: string }
+        objective: { type: string }
+        steps:
+          type: array
+          items: { type: string }
+        riskTier:
+          oneOf:
+            - $ref: '#/components/schemas/RiskTier'
+            - type: 'null'
+
+    # ---- Memory (jmcp-domain) ----
+    MemoryPromotionState:
+      type: string
+      enum: [shadow, proposed, promoted, expired, quarantined]
+    MemoryQuery:
+      type: object
+      description: serde default + camelCase.
+      properties:
+        query: { type: string }
+        scope:
+          oneOf: [{ type: string }, { type: 'null' }]
+        states:
+          type: array
+          items: { $ref: '#/components/schemas/MemoryPromotionState' }
+        limit:
+          oneOf: [{ type: integer, minimum: 0 }, { type: 'null' }]
+    MemoryProposalStatus:
+      type: string
+      enum: [proposed, accepted, rejected, quarantined]
+    MemoryProposal:
+      type: object
+      required: [id, lesson, scope, sourceEvidence, status, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        lesson: { type: string }
+        scope: { type: string }
+        sourceEvidence:
+          type: array
+          items: { $ref: '#/components/schemas/Evidence' }
+        status: { $ref: '#/components/schemas/MemoryProposalStatus' }
+        zyalMemoryKind:
+          oneOf: [{ type: string }, { type: 'null' }]
+        createdAt: { type: string, format: date-time }
+    MemoryRecord:
+      type: object
+      required: [id, lesson, scope, sourceEvidence, freshness, counterexamples, poisoningChecks, promotionPolicy, state, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        lesson: { type: string }
+        scope: { type: string }
+        sourceEvidence:
+          type: array
+          items: { $ref: '#/components/schemas/Evidence' }
+        freshness: { type: string }
+        counterexamples:
+          type: array
+          items: { type: string }
+        poisoningChecks:
+          type: array
+          items: { type: string }
+        promotionPolicy: { type: string }
+        state: { $ref: '#/components/schemas/MemoryPromotionState' }
+        expiresAt:
+          oneOf: [{ type: string, format: date-time }, { type: 'null' }]
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    MemoryQuarantineRequest:
+      type: object
+      description: serde default + camelCase.
+      properties:
+        diagnosticClass: { type: string }
+        evidence:
+          type: array
+          items: { $ref: '#/components/schemas/Evidence' }
+    MemoryQuarantineRecord:
+      type: object
+      required: [id, memoryId, diagnosticClass, evidence, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        memoryId: { type: string, format: uuid }
+        diagnosticClass: { type: string }
+        evidence:
+          type: array
+          items: { $ref: '#/components/schemas/Evidence' }
+        createdAt: { type: string, format: date-time }
+    MemoryContextItem:
+      type: object
+      required: [id, lesson, scope, sourceEvidence, freshness, state]
+      properties:
+        id: { type: string, format: uuid }
+        lesson: { type: string }
+        scope: { type: string }
+        sourceEvidence:
+          type: array
+          items: { $ref: '#/components/schemas/Evidence' }
+        freshness: { type: string }
+        state: { $ref: '#/components/schemas/MemoryPromotionState' }
+    MemoryContextPack:
+      type: object
+      required: [id, query, memories, evidence, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        query: { $ref: '#/components/schemas/MemoryQuery' }
+        memories:
+          type: array
+          items: { $ref: '#/components/schemas/MemoryContextItem' }
+        evidence:
+          type: array
+          items: { $ref: '#/components/schemas/Evidence' }
+        createdAt: { type: string, format: date-time }
+    MemoryMaintenanceReport:
+      type: object
+      required: [id, expired, evidence, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        expired:
+          type: array
+          items: { type: string, format: uuid }
+        evidence:
+          type: array
+          items: { $ref: '#/components/schemas/Evidence' }
+        createdAt: { type: string, format: date-time }
+
+    # ---- Process (jmcp-domain/src/toolplane.rs) — camelCase ----
+    ProcessStatus:
+      type: string
+      enum: [starting, running, idle, stuck, completed, failed, cancelled]
+    ProcessObservation:
+      type: object
+      required: [id, processKey, status, stuck, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        processKey: { type: string }
+        command:
+          oneOf: [{ type: string }, { type: 'null' }]
+        status: { $ref: '#/components/schemas/ProcessStatus' }
+        pty:
+          oneOf: [{ type: string }, { type: 'null' }]
+        stuck: { type: boolean }
+        diagnosticClass:
+          oneOf: [{ type: string }, { type: 'null' }]
+        startedAt:
+          oneOf: [{ type: string, format: date-time }, { type: 'null' }]
+        updatedAt: { type: string, format: date-time }
+
+    # ---- Voice / attention / inventory / promotion / incidents (jmcp-domain/src/control.rs) — camelCase ----
+    VoiceRiskLevel:
+      type: string
+      enum: [low, high]
+    VoiceSessionState:
+      type: string
+      enum: [candidate, confirmed, rejected, quarantined, expired]
+    VoiceCandidate:
+      type: object
+      required: [decision, risk]
+      properties:
+        decision: { $ref: '#/components/schemas/ApprovalDecision' }
+        risk: { $ref: '#/components/schemas/VoiceRiskLevel' }
+        confirmationToken:
+          oneOf: [{ type: string }, { type: 'null' }]
+    VoiceSession:
+      type: object
+      required: [id, channel, transcript, confidence, candidate, confirmationEvidence, state, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        workOrderId:
+          oneOf: [{ type: string, format: uuid }, { type: 'null' }]
+        channel: { type: string }
+        transcript: { type: string }
+        confidence: { type: number, format: float }
+        candidate: { $ref: '#/components/schemas/VoiceCandidate' }
+        confirmationEvidence:
+          type: array
+          items: { $ref: '#/components/schemas/Evidence' }
+        state: { $ref: '#/components/schemas/VoiceSessionState' }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    AttentionPacket:
+      type: object
+      required: [id, title, whyNow, alternatives, riskDelta, drillDown, level, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        workOrderId:
+          oneOf: [{ type: string, format: uuid }, { type: 'null' }]
+        title: { type: string }
+        whyNow: { type: string }
+        alternatives:
+          type: array
+          items: { type: string }
+        riskDelta: { type: string }
+        drillDown: { type: string }
+        level: { $ref: '#/components/schemas/AttentionLevel' }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    InventoryCardKind:
+      type: string
+      enum: [model, tool]
+    InventoryCard:
+      type: object
+      required: [id, kind, name, owner, allowedUses, disallowedUses, cost, tests, safetyCase, health]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { $ref: '#/components/schemas/InventoryCardKind' }
+        name: { type: string }
+        owner: { type: string }
+        allowedUses:
+          type: array
+          items: { type: string }
+        disallowedUses:
+          type: array
+          items: { type: string }
+        cost: { type: string }
+        tests:
+          type: array
+          items: { type: string }
+        safetyCase: { type: string }
+        health: { $ref: '#/components/schemas/HealthLevel' }
+        repo:
+          oneOf: [{ type: string }, { type: 'null' }]
+        provider:
+          oneOf: [{ type: string }, { type: 'null' }]
+        queue:
+          oneOf: [{ type: integer, minimum: 0 }, { type: 'null' }]
+    PromotionVerdict:
+      type: string
+      enum: [shadow, proposed, promoted, rejected]
+    PromotionDecision:
+      type: object
+      required: [id, targetKind, targetName, gate, verdict, verifier, rollbackPlan, evidenceCount, createdAt, decidedAt]
+      properties:
+        id: { type: string, format: uuid }
+        targetKind: { type: string }
+        targetName: { type: string }
+        gate: { type: string }
+        verdict: { $ref: '#/components/schemas/PromotionVerdict' }
+        verifier: { type: string }
+        rollbackPlan: { type: string }
+        evidenceCount: { type: integer, minimum: 0 }
+        createdAt: { type: string, format: date-time }
+        decidedAt: { type: string, format: date-time }
+    IncidentSeverity:
+      type: string
+      enum: [info, warning, major, critical]
+    IncidentState:
+      type: string
+      enum: [open, investigating, quarantined, mitigated, closed]
+    IncidentRecord:
+      type: object
+      required: [id, title, severity, state, quarantineScope, containment, relatedWorkOrders, notes, openedAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        severity: { $ref: '#/components/schemas/IncidentSeverity' }
+        state: { $ref: '#/components/schemas/IncidentState' }
+        quarantineScope: { type: string }
+        containment: { type: string }
+        relatedWorkOrders:
+          type: array
+          items: { type: string, format: uuid }
+        notes:
+          type: array
+          items: { type: string }
+        openedAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    # ---- Control plane summary (jmcp-domain/src/control.rs) — camelCase ----
+    ControlPlaneEventBusStatus:
+      type: object
+      required: [appendOnly, streamUrl, sources]
+      properties:
+        appendOnly: { type: boolean }
+        streamUrl: { type: string }
+        sources:
+          type: array
+          items: { type: string }
+    RepoControlStatus:
+      type: object
+      required: [name, health, currentVersion, latestChangedFiles, activeWorkcells, overdueActivity, stuckActivity, failingAudit, rerunCommand]
+      properties:
+        name: { type: string }
+        health: { $ref: '#/components/schemas/HealthLevel' }
+        currentVersion: { type: string }
+        lastSuccessfulMainCi:
+          oneOf: [{ type: string }, { type: 'null' }]
+        lastBinary:
+          oneOf: [{ type: string }, { type: 'null' }]
+        lastTests:
+          oneOf: [{ type: string }, { type: 'null' }]
+        latestChangedFiles:
+          type: array
+          items: { type: string }
+        activeWorkcells: { type: integer, minimum: 0 }
+        overdueActivity: { type: boolean }
+        stuckActivity: { type: boolean }
+        failingAudit: { type: boolean }
+        auditReason:
+          oneOf: [{ type: string }, { type: 'null' }]
+        rerunCommand: { type: string }
+    WorkcellStatus:
+      type: object
+      required: [id, repo, agent, task, status, allowedSlice, persistence, pty, updatedAt, overdue, stuck, rerunCommand]
+      properties:
+        id: { type: string }
+        repo: { type: string }
+        agent: { type: string }
+        task: { type: string }
+        status: { type: string }
+        allowedSlice:
+          type: array
+          items: { type: string }
+        persistence: { type: string }
+        pty: { type: string }
+        updatedAt: { type: string, format: date-time }
+        overdue: { type: boolean }
+        stuck: { type: boolean }
+        rerunCommand: { type: string }
+    AuditLaneStatus:
+      type: object
+      required: [repo, lane, health, reason, rerunCommand]
+      properties:
+        repo: { type: string }
+        lane: { type: string }
+        health: { $ref: '#/components/schemas/HealthLevel' }
+        reason: { type: string }
+        latestEvidence:
+          oneOf: [{ type: string }, { type: 'null' }]
+        rerunCommand: { type: string }
+    PersistencePolicyStatus:
+      type: object
+      required: [sandboxRequired, directPersistenceAllowed, prExportRequired, ptyDefault, findingCount]
+      properties:
+        sandboxRequired: { type: boolean }
+        directPersistenceAllowed: { type: boolean }
+        prExportRequired: { type: boolean }
+        ptyDefault: { type: string }
+        findingCount: { type: integer, minimum: 0 }
+    VersionAutomationStatus:
+      type: object
+      required: [current, recommended, impact, reason, releaseCompatible, rollbackCompatible]
+      properties:
+        current: { type: string }
+        recommended: { type: string }
+        impact: { type: string }
+        reason: { type: string }
+        releaseCompatible: { type: boolean }
+        rollbackCompatible: { type: boolean }
+    SessionStreamStatus:
+      type: object
+      required: [name, url, stdoutStderr, ptyInput, interactiveOnly]
+      properties:
+        name: { type: string }
+        url: { type: string }
+        stdoutStderr: { type: boolean }
+        ptyInput: { type: boolean }
+        interactiveOnly: { type: boolean }
+    ControlPlaneSummary:
+      type: object
+      required: [generatedAt, eventWatermark, eventBus, repos, activeWorkcells, auditLanes, policy, versioning, streams]
+      properties:
+        generatedAt: { type: string, format: date-time }
+        eventWatermark: { type: integer, format: int64 }
+        eventBus: { $ref: '#/components/schemas/ControlPlaneEventBusStatus' }
+        repos:
+          type: array
+          items: { $ref: '#/components/schemas/RepoControlStatus' }
+        activeWorkcells:
+          type: array
+          items: { $ref: '#/components/schemas/WorkcellStatus' }
+        auditLanes:
+          type: array
+          items: { $ref: '#/components/schemas/AuditLaneStatus' }
+        policy: { $ref: '#/components/schemas/PersistencePolicyStatus' }
+        versioning: { $ref: '#/components/schemas/VersionAutomationStatus' }
+        streams:
+          type: array
+          items: { $ref: '#/components/schemas/SessionStreamStatus' }
+
+    # ---- Autonomy: microtasks & autonomous actions (jmcp-domain/src/control.rs) — camelCase ----
+    AutonomousActionMode:
+      type: string
+      enum: [full_auto]
+    AutonomousActionManifestMetadata:
+      type: object
+      required: [path, manifestId, name, objective, sha256]
+      properties:
+        path: { type: string }
+        manifestId: { type: string }
+        name: { type: string }
+        objective: { type: string }
+        sha256: { type: string }
+    AutonomousActionSafetyDefaults:
+      type: object
+      required: [evidenceOriented, live, maxStages, timeBudgetHours, perPhaseTimeoutSecs, pollTimeoutSecs, submittedBy]
+      properties:
+        evidenceOriented: { type: boolean }
+        live: { type: boolean }
+        maxStages: { type: integer, minimum: 0 }
+        timeBudgetHours: { type: number, format: double }
+        perPhaseTimeoutSecs: { type: integer, minimum: 0 }
+        pollTimeoutSecs: { type: integer, minimum: 0 }
+        submittedBy: { type: string }
+    AutonomousActionCard:
+      type: object
+      required: [id, title, summary, mode, subject, workOrderKind, manifest, safety]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        summary: { type: string }
+        mode: { $ref: '#/components/schemas/AutonomousActionMode' }
+        subject:
+          type: string
+          description: serde(transparent) newtype AutonomousActionSubject(String).
+        workOrderKind:
+          type: string
+          description: serde(transparent) newtype AutonomousWorkOrderKind(String).
+        manifest: { $ref: '#/components/schemas/AutonomousActionManifestMetadata' }
+        safety: { $ref: '#/components/schemas/AutonomousActionSafetyDefaults' }
+    ZyalManifest:
+      type: object
+      required: [id, path, sha256, manifest, metadata, safety, summary]
+      properties:
+        id: { type: string }
+        path: { type: string }
+        sha256: { type: string }
+        manifest:
+          type: object
+          additionalProperties: true
+        metadata: { $ref: '#/components/schemas/AutonomousActionManifestMetadata' }
+        safety: { $ref: '#/components/schemas/AutonomousActionSafetyDefaults' }
+        summary: { type: string }
+    ZyalManifestCatalog:
+      type: object
+      required: [directory, degraded, diagnostics, manifests]
+      properties:
+        directory: { type: string }
+        degraded: { type: boolean }
+        diagnostics:
+          type: array
+          items: { type: string }
+        manifests:
+          type: array
+          items: { $ref: '#/components/schemas/ZyalManifest' }
+    AutonomousActionOverrides:
+      type: object
+      description: serde default + camelCase. All fields optional.
+      properties:
+        runId:
+          oneOf: [{ type: string }, { type: 'null' }]
+        db:
+          oneOf: [{ type: string }, { type: 'null' }]
+        live:
+          oneOf: [{ type: boolean }, { type: 'null' }]
+        maxStages:
+          oneOf: [{ type: integer, minimum: 0 }, { type: 'null' }]
+        timeBudgetHours:
+          oneOf: [{ type: number, format: double }, { type: 'null' }]
+        perPhaseTimeoutSecs:
+          oneOf: [{ type: integer, minimum: 0 }, { type: 'null' }]
+        pollTimeoutSecs:
+          oneOf: [{ type: integer, minimum: 0 }, { type: 'null' }]
+        metadata:
+          description: Optional free-form metadata object.
+    MicrotaskResourceScope:
+      type: string
+      enum: [none, local_only, inventory_only, evidence_only]
+    MicrotaskResourceIntent:
+      type: object
+      required: [network, gpu, speech, durableMutation, evidenceGoal]
+      properties:
+        network: { $ref: '#/components/schemas/MicrotaskResourceScope' }
+        gpu: { $ref: '#/components/schemas/MicrotaskResourceScope' }
+        speech: { $ref: '#/components/schemas/MicrotaskResourceScope' }
+        durableMutation: { $ref: '#/components/schemas/MicrotaskResourceScope' }
+        evidenceGoal: { type: string }
+    MicrotaskSafetyDefaults:
+      type: object
+      required: [evidenceOriented, live, allowNetwork, allowGpu, allowExternalDurableMutation, maxStages, timeoutSecs, submittedBy]
+      properties:
+        evidenceOriented: { type: boolean }
+        live: { type: boolean }
+        allowNetwork: { type: boolean }
+        allowGpu: { type: boolean }
+        allowExternalDurableMutation: { type: boolean }
+        maxStages: { type: integer, minimum: 0 }
+        timeoutSecs: { type: integer, minimum: 0 }
+        submittedBy: { type: string }
+    MicrotaskInputDefaults:
+      type: object
+      description: serde default + camelCase.
+      properties:
+        repo:
+          oneOf: [{ type: string }, { type: 'null' }]
+        concept:
+          oneOf: [{ type: string }, { type: 'null' }]
+        modelRoots:
+          type: array
+          items: { type: string }
+    MicrotaskCard:
+      type: object
+      required: [id, title, summary, kind, subject, workOrderKind, resourceIntent, safety, inputs]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        summary: { type: string }
+        kind:
+          type: string
+          description: serde(transparent) newtype MicrotaskKind(String).
+        subject:
+          type: string
+          description: serde(transparent) newtype MicrotaskSubject(String).
+        workOrderKind:
+          type: string
+          description: serde(transparent) newtype MicrotaskWorkOrderKind(String).
+        resourceIntent: { $ref: '#/components/schemas/MicrotaskResourceIntent' }
+        safety: { $ref: '#/components/schemas/MicrotaskSafetyDefaults' }
+        inputs: { $ref: '#/components/schemas/MicrotaskInputDefaults' }
+    MicrotaskOverrides:
+      type: object
+      description: serde default + camelCase. All fields optional.
+      properties:
+        runId:
+          oneOf: [{ type: string }, { type: 'null' }]
+        repo:
+          oneOf: [{ type: string }, { type: 'null' }]
+        concept:
+          oneOf: [{ type: string }, { type: 'null' }]
+        modelRoot:
+          oneOf: [{ type: string }, { type: 'null' }]
+        live:
+          oneOf: [{ type: boolean }, { type: 'null' }]
+        allowNetwork:
+          oneOf: [{ type: boolean }, { type: 'null' }]
+        allowGpu:
+          oneOf: [{ type: boolean }, { type: 'null' }]
+        allowExternalDurableMutation:
+          oneOf: [{ type: boolean }, { type: 'null' }]
+        maxStages:
+          oneOf: [{ type: integer, minimum: 0 }, { type: 'null' }]
+        timeoutSecs:
+          oneOf: [{ type: integer, minimum: 0 }, { type: 'null' }]
+        metadata:
+          description: Optional free-form metadata object.
+
+    # ---- Jailgun (jmcp-domain/src/control.rs + routes_jailgun.rs) — camelCase ----
+    JailgunAccountStatusSummary:
+      type: object
+      required: [id, status]
+      properties:
+        id: { type: string }
+        status: { type: string }
+        maxTabs:
+          oneOf: [{ type: integer, minimum: 0 }, { type: 'null' }]
+    JailgunAuthSummary:
+      type: object
+      required: [accounts]
+      properties:
+        accounts:
+          type: array
+          items: { $ref: '#/components/schemas/JailgunAccountStatusSummary' }
+    JailgunRunStateSnapshot:
+      type: object
+      required: [running, degradedMode, summarySource]
+      properties:
+        running: { type: integer, minimum: 0 }
+        latestRunId:
+          oneOf: [{ type: string }, { type: 'null' }]
+        degradedMode: { type: boolean }
+        summarySource: { type: string }
+    JailgunRegistration:
+      type: object
+      required: [id, endpoint, allowedUrlPatterns, tokenPresent, mcpReachable, authSummary, runState, lastCheckedAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        endpoint: { type: string }
+        allowedUrlPatterns:
+          type: array
+          items: { type: string }
+        tokenPresent: { type: boolean }
+        mcpReachable: { type: boolean }
+        authSummary: { $ref: '#/components/schemas/JailgunAuthSummary' }
+        runState: { $ref: '#/components/schemas/JailgunRunStateSnapshot' }
+        lastCheckedAt: { type: string, format: date-time }
+        lastError:
+          oneOf: [{ type: string }, { type: 'null' }]
+        updatedAt: { type: string, format: date-time }
+    JailgunUnconfiguredStatus:
+      type: object
+      description: >
+        Typed status returned by GET /jailgun/status when Jailgun is not
+        registered. Built by routes_jailgun.rs jailgun_status().
+      required: [id, tokenPresent, mcpReachable, allowedUrlPatterns, authSummary, runState, lastError]
+      properties:
+        id: { type: string, format: uuid }
+        endpoint:
+          oneOf: [{ type: string }, { type: 'null' }]
+        allowedUrlPatterns:
+          type: array
+          items: { type: string }
+        tokenPresent:
+          type: boolean
+          const: false
+        mcpReachable:
+          type: boolean
+          const: false
+        authSummary: { $ref: '#/components/schemas/JailgunAuthSummary' }
+        runState: { $ref: '#/components/schemas/JailgunRunStateSnapshot' }
+        lastCheckedAt:
+          oneOf: [{ type: string, format: date-time }, { type: 'null' }]
+        lastError:
+          type: string
+          description: Concrete message, e.g. "Jailgun is not registered".
+        updatedAt:
+          oneOf: [{ type: string, format: date-time }, { type: 'null' }]
+    JailgunSetupRequest:
+      type: object
+      description: serde default + camelCase (routes_jailgun.rs JailgunSetupRequest).
+      required: [token]
+      properties:
+        url:
+          oneOf: [{ type: string }, { type: 'null' }]
+        endpoint:
+          oneOf: [{ type: string }, { type: 'null' }]
+        token:
+          type: string
+          description: Required, non-empty; redacted before persistence.
+        allowedUrls:
+          type: array
+          items: { type: string }
+        allowedUrlPatterns:
+          type: array
+          items: { type: string }
+    JailgunSetupResponse:
+      type: object
+      required: [registration, shellExports]
+      properties:
+        registration: { $ref: '#/components/schemas/JailgunRegistration' }
+        shellExports:
+          type: array
+          description: Redacted shell export lines (token value never included).
+          items: { type: string }
+
+    # ---- Fleet board (routes_fleet_board.rs) — snake_case ----
+    FleetBoardError:
+      type: object
+      required: [path, error]
+      properties:
+        path: { type: string }
+        error: { type: string }
+    FleetBoardTotals:
+      type: object
+      required: [repo_count, audited, failed, total_hard_findings, below_threshold]
+      properties:
+        repo_count: { type: integer, minimum: 0 }
+        audited: { type: integer, minimum: 0 }
+        failed: { type: integer, minimum: 0 }
+        min_score:
+          oneOf: [{ type: integer, format: int32 }, { type: 'null' }]
+        max_score:
+          oneOf: [{ type: integer, format: int32 }, { type: 'null' }]
+        average_score:
+          oneOf: [{ type: number, format: double }, { type: 'null' }]
+        total_hard_findings: { type: integer, minimum: 0 }
+        below_threshold: { type: integer, minimum: 0 }
+    FleetBoardArtifactState:
+      type: object
+      required: [local, dev_canary, prod, release, promote]
+      properties:
+        local: { type: string }
+        dev_canary: { type: string }
+        prod: { type: string }
+        release: { type: string }
+        promote: { type: string }
+        latest_sha:
+          oneOf: [{ type: string }, { type: 'null' }]
+    FleetBoardRepo:
+      type: object
+      required: [name, path, ci_configured, score_freshness, active_runner_count, runner_busy, jeryu_gate, artifact_state]
+      properties:
+        name: { type: string }
+        path: { type: string }
+        branch:
+          oneOf: [{ type: string }, { type: 'null' }]
+        host:
+          oneOf: [{ type: string }, { type: 'null' }]
+        dirty:
+          oneOf: [{ type: integer, minimum: 0 }, { type: 'null' }]
+        dirty_files:
+          oneOf: [{ type: integer, minimum: 0 }, { type: 'null' }]
+        last_commit_sha:
+          oneOf: [{ type: string }, { type: 'null' }]
+        head_sha:
+          oneOf: [{ type: string }, { type: 'null' }]
+        last_commit_when:
+          oneOf: [{ type: string }, { type: 'null' }]
+        last_commit_epoch:
+          oneOf: [{ type: integer, format: int64 }, { type: 'null' }]
+        last_binary_epoch:
+          oneOf: [{ type: integer, format: int64 }, { type: 'null' }]
+        last_tests_epoch:
+          oneOf: [{ type: integer, format: int64 }, { type: 'null' }]
+        version:
+          oneOf: [{ type: string }, { type: 'null' }]
+        ci_configured: { type: boolean }
+        score:
+          oneOf: [{ type: integer, format: int32 }, { type: 'null' }]
+        raw:
+          oneOf: [{ type: integer, format: int32 }, { type: 'null' }]
+        caps:
+          type: array
+          items: { type: string }
+        caps_count:
+          oneOf: [{ type: integer, format: int32 }, { type: 'null' }]
+        hard_findings:
+          oneOf: [{ type: integer, format: int32 }, { type: 'null' }]
+        hl_level:
+          oneOf: [{ type: string }, { type: 'null' }]
+        score_source:
+          oneOf: [{ type: string }, { type: 'null' }]
+        score_freshness: { type: string }
+        active_runner_count: { type: integer, minimum: 0 }
+        runner_busy: { type: boolean }
+        runner_hint:
+          oneOf: [{ type: string }, { type: 'null' }]
+        main_ci_age_seconds:
+          oneOf: [{ type: integer, format: int64 }, { type: 'null' }]
+        jeryu_gate: { type: string }
+        artifact_state: { $ref: '#/components/schemas/FleetBoardArtifactState' }
+        top_findings:
+          type: array
+          items: { type: string }
+        top_tool_opportunities:
+          type: array
+          items: { type: string }
+    FleetBoardPayload:
+      type: object
+      required: [generated_at_note, schema, totals]
+      properties:
+        generated_at_note: { type: string }
+        schema: { type: string }
+        repos:
+          type: array
+          items: { $ref: '#/components/schemas/FleetBoardRepo' }
+        totals: { $ref: '#/components/schemas/FleetBoardTotals' }
+        errors:
+          type: array
+          items: { $ref: '#/components/schemas/FleetBoardError' }
+
+    # ---- Adapters response (routes_runtime.rs adapters()) ----
+    AdaptersResponse:
+      type: object
+      description: >
+        Response of GET /adapters. snake_case keys built inline in
+        routes_runtime.rs adapters().
+      required: [service_cards, health]
+      properties:
+        service_cards:
+          type: array
+          items: { $ref: '#/components/schemas/ServiceCard' }
+        health:
+          type: array
+          items: { $ref: '#/components/schemas/AdapterHealth' }
+
+    # ---- JITUX request/response (routes_toolplane jitux.rs) — camelCase ----
+    CreateJituxSessionRequest:
+      type: object
+      description: serde camelCase (jitux.rs CreateJituxSessionRequest).
+      properties:
+        prompt:
+          oneOf: [{ type: string }, { type: 'null' }]
+        source:
+          oneOf: [{ type: string }, { type: 'null' }]
+    CreateJituxSessionResponse:
+      type: object
+      required: [sessionId, streamUrl, wsUrl]
+      properties:
+        sessionId: { type: string }
+        streamUrl: { type: string }
+        wsUrl: { type: string }
+    JituxActionRequest:
+      type: object
+      required: [actionId]
+      properties:
+        actionId: { type: string }
+    JituxActionPreview:
+      type: object
+      description: Preview-only descriptor built inline in jitux.rs action_preview().
+      required: [sessionId, actionId, mode, committed, message]
+      properties:
+        sessionId: { type: string }
+        actionId: { type: string }
+        mode:
+          type: string
+          const: preview_only
+        committed:
+          type: boolean
+          const: false
+        message: { type: string }
+
+    # ---- Approval request bodies (routes_approvals.rs) — snake_case (serde default) ----
+    CreateApprovalChallengeRequest:
+      type: object
+      required: [work_order_id]
+      properties:
+        work_order_id: { type: string, format: uuid }
+        approver:
+          oneOf: [{ type: string }, { type: 'null' }]
+        ttl_seconds:
+          oneOf: [{ type: integer, format: int64 }, { type: 'null' }]
+    ApprovalTokenRequest:
+      type: object
+      required: [token]
+      properties:
+        token: { type: string }
+        approver:
+          oneOf: [{ type: string }, { type: 'null' }]
+    ApprovalDecisionRequest:
+      type: object
+      required: [token, decision]
+      properties:
+        token: { type: string }
+        decision: { $ref: '#/components/schemas/ApprovalDecision' }
+        approver:
+          oneOf: [{ type: string }, { type: 'null' }]
+
+    # ---- Health response (routes.rs health()) ----
+    HealthResponse:
+      type: object
+      required: [ok, system, protocol, systems]
+      properties:
+        ok: { type: boolean }
+        system: { type: string }
+        protocol:
+          type: string
+          description: JCP protocol version (jcp_core::JCP_VERSION).
+        systems:
+          type: array
+          items: { $ref: '#/components/schemas/SystemStatus' }

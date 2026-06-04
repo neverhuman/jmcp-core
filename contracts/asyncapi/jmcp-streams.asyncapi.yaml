@@ -1,0 +1,567 @@
+# Contract zone: verified by just contract-drift. Source: jmcp-api streaming routes + jmcp-domain serde types. DO NOT EDIT WITHOUT ROUTE COVERAGE.
+asyncapi: 3.0.0
+info:
+  title: JMCP Streaming Surfaces
+  version: 1.0.0
+  description: >
+    Authored AsyncAPI contract for the JMCP streaming surfaces served by the
+    `jmcp-api` crate: the event-log SSE stream (`GET /events`), the plan snapshot
+    SSE stream (`GET /plans/{id}/stream`), and the JITUX Mission Deck session
+    streams (`GET /jitux/sessions/{id}/stream` SSE and `GET /jitux/sessions/{id}/ws`
+    WebSocket). Frame/message shapes are derived from the Rust serde types in
+    `crates/jmcp-domain` (JituxFrame and friends in jitux.rs) and from the inline
+    SSE payloads in routes_runtime.rs / routes_toolplane.rs. The HTTP request side
+    of each operation is documented in `contracts/openapi/jmcp-api.openapi.yaml`.
+defaultContentType: application/json
+
+servers:
+  local:
+    host: 127.0.0.1:18877
+    protocol: http
+    description: >
+      Default local API bind. SSE channels use HTTP text/event-stream; the JITUX
+      ws channel uses an HTTP-to-WebSocket upgrade on the same host.
+
+channels:
+  events:
+    address: /events
+    title: Event-log SSE stream
+    description: >
+      Server-Sent Events stream. On each tick the server emits one SSE event named
+      `jmcp.events` whose `data` is a JSON array of event-log entries newer than
+      the `after` query cursor. Source: routes_runtime.rs events().
+    bindings:
+      http:
+        type: response
+        statusCode: 200
+        headers:
+          type: object
+          properties:
+            Content-Type:
+              type: string
+              const: text/event-stream
+    messages:
+      eventsBatch:
+        $ref: '#/components/messages/EventsBatch'
+
+  planStream:
+    address: /plans/{id}/stream
+    title: Plan snapshot SSE stream
+    description: >
+      Server-Sent Events stream. Emits a single SSE event named `jmcp.plan` whose
+      `data` is the JSON-encoded PlanDAG, or a JSON error object
+      `{ "error": "plan not found: <id>" }` when the plan id is unknown. Source:
+      routes_toolplane.rs stream_plan().
+    parameters:
+      id:
+        description: Plan UUID.
+    bindings:
+      http:
+        type: response
+        statusCode: 200
+    messages:
+      planSnapshot:
+        $ref: '#/components/messages/PlanSnapshot'
+
+  jituxSessionStream:
+    address: /jitux/sessions/{sessionId}/stream
+    title: JITUX Mission Deck SSE stream
+    description: >
+      Server-Sent Events stream of the session ignition frames. Each SSE event is
+      named `jitux.frame` and its `data` is a JSON-encoded JituxFrame. Source:
+      jitux.rs jitux_session_stream(). Returns 404 when the session id is unknown.
+    parameters:
+      sessionId:
+        description: JITUX session id (for example `jitux_<uuid>`).
+    bindings:
+      http:
+        type: response
+        statusCode: 200
+    messages:
+      jituxFrame:
+        $ref: '#/components/messages/JituxFrame'
+
+  jituxSessionWs:
+    address: /jitux/sessions/{sessionId}/ws
+    title: JITUX Mission Deck WebSocket
+    description: >
+      WebSocket channel (HTTP upgrade). The server sends one text message per
+      ignition frame, each a JSON-encoded JituxFrame, then the connection closes.
+      Source: jitux.rs jitux_session_ws() / send_backlog(). Returns 404 (no
+      upgrade) when the session id is unknown.
+    parameters:
+      sessionId:
+        description: JITUX session id (for example `jitux_<uuid>`).
+    bindings:
+      ws:
+        method: GET
+    messages:
+      jituxFrameWs:
+        $ref: '#/components/messages/JituxFrame'
+
+operations:
+  receiveEvents:
+    action: receive
+    title: Receive event-log batches
+    channel:
+      $ref: '#/channels/events'
+    messages:
+      - $ref: '#/channels/events/messages/eventsBatch'
+
+  receivePlanSnapshot:
+    action: receive
+    title: Receive plan snapshot
+    channel:
+      $ref: '#/channels/planStream'
+    messages:
+      - $ref: '#/channels/planStream/messages/planSnapshot'
+
+  receiveJituxFrames:
+    action: receive
+    title: Receive JITUX frames over SSE
+    channel:
+      $ref: '#/channels/jituxSessionStream'
+    messages:
+      - $ref: '#/channels/jituxSessionStream/messages/jituxFrame'
+
+  receiveJituxFramesWs:
+    action: receive
+    title: Receive JITUX frames over WebSocket
+    channel:
+      $ref: '#/channels/jituxSessionWs'
+    messages:
+      - $ref: '#/channels/jituxSessionWs/messages/jituxFrameWs'
+
+components:
+  messages:
+    EventsBatch:
+      name: eventsBatch
+      title: jmcp.events
+      summary: Batch of event-log entries newer than the cursor.
+      contentType: application/json
+      bindings:
+        http:
+          headers:
+            type: object
+            properties:
+              event:
+                type: string
+                const: jmcp.events
+      payload:
+        type: array
+        items:
+          $ref: '#/components/schemas/EventLogEntry'
+
+    PlanSnapshot:
+      name: planSnapshot
+      title: jmcp.plan
+      summary: A PlanDAG snapshot, or an error object when the plan is unknown.
+      contentType: application/json
+      bindings:
+        http:
+          headers:
+            type: object
+            properties:
+              event:
+                type: string
+                const: jmcp.plan
+      payload:
+        oneOf:
+          - $ref: '#/components/schemas/PlanDAG'
+          - $ref: '#/components/schemas/StreamError'
+
+    JituxFrame:
+      name: jituxFrame
+      title: jitux.frame
+      summary: A single JITUX Mission Deck frame.
+      contentType: application/json
+      bindings:
+        http:
+          headers:
+            type: object
+            properties:
+              event:
+                type: string
+                const: jitux.frame
+      payload:
+        $ref: '#/components/schemas/JituxFrame'
+
+  schemas:
+    StreamError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          description: 'Concrete error message, e.g. "plan not found: <id>".'
+
+    EventLogEntry:
+      type: object
+      description: >
+        Event-log entry serialized into the /events batch. The id field is the
+        monotonic cursor used by the `after` query parameter.
+      required: [id]
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: Monotonic event id (cursor).
+      additionalProperties: true
+
+    # ---- JITUX frame envelope (jmcp-domain/src/jitux.rs) — camelCase, tagged by `type` ----
+    JituxFrameSource:
+      type: string
+      enum: [frontend, projection, agent, adapter, replay, approval]
+    JituxFrameBase:
+      type: object
+      description: >
+        Common JITUX frame fields. In the wire form these are flattened into each
+        frame variant alongside its `type` discriminator (serde flatten).
+      required: [v, sessionId, seq, frameId, emittedAt, source]
+      properties:
+        v: { type: integer, minimum: 0 }
+        sessionId: { type: string }
+        seq: { type: integer, minimum: 0 }
+        frameId: { type: string }
+        emittedAt: { type: string, format: date-time }
+        source: { $ref: '#/components/schemas/JituxFrameSource' }
+        ttlMs:
+          type: integer
+          minimum: 0
+          description: Optional; omitted when null (serde skip_serializing_if).
+    DeckMode:
+      type: string
+      enum: [mission_deck, idle_fallback]
+    DeckPatch:
+      type: object
+      required: [title, active, mode]
+      properties:
+        title: { type: string }
+        active: { type: boolean }
+        mode: { $ref: '#/components/schemas/DeckMode' }
+    PaneKind:
+      type: string
+      enum: [queue, jeryu, jailgun, jekko, evidence, replay, approval, adapter_health, memory, autonomy]
+    PaneRisk:
+      type: string
+      enum: [low, medium, high]
+    PaneStatus:
+      type: string
+      description: serde lowercase; the `aged` variant serializes to the renamed value.
+      enum: [predicted, incubating, warm, active, stale, discarded]
+    CardLod:
+      type: string
+      enum: [ghost, preview, focus]
+    CounterValue:
+      description: serde untagged — either a number or a string.
+      oneOf:
+        - type: integer
+          format: int64
+        - type: string
+    PaneCounter:
+      type: object
+      required: [label, value]
+      properties:
+        label: { type: string }
+        value: { $ref: '#/components/schemas/CounterValue' }
+    PanePreview:
+      type: object
+      required: [headline, chips, counters]
+      properties:
+        headline: { type: string }
+        chips:
+          type: array
+          items: { type: string }
+        counters:
+          type: array
+          items: { $ref: '#/components/schemas/PaneCounter' }
+    PreparedTab:
+      type: string
+      enum: [evidence, replay, systems, actions, raw]
+    PaneVm:
+      type: object
+      required: [id, kind, title, rank, risk, status, lod, confidence, preview, preparedTabs]
+      properties:
+        id: { type: string }
+        kind: { $ref: '#/components/schemas/PaneKind' }
+        title: { type: string }
+        rank: { type: number, format: float }
+        risk: { $ref: '#/components/schemas/PaneRisk' }
+        status: { $ref: '#/components/schemas/PaneStatus' }
+        lod: { $ref: '#/components/schemas/CardLod' }
+        confidence: { type: number, format: float }
+        freshnessMs:
+          type: integer
+          minimum: 0
+          description: Optional; omitted when null.
+        preview: { $ref: '#/components/schemas/PanePreview' }
+        preparedTabs:
+          type: array
+          items: { $ref: '#/components/schemas/PreparedTab' }
+    DeckRankFactors:
+      type: object
+      required: [risk, blockedness, approvalExpiryPressure, leasePressure, adapterDegradedWeight, evidenceGapWeight, userQueryRelevance, freshness, downstreamBlastRadius]
+      properties:
+        risk: { type: number, format: float }
+        blockedness: { type: number, format: float }
+        approvalExpiryPressure: { type: number, format: float }
+        leasePressure: { type: number, format: float }
+        adapterDegradedWeight: { type: number, format: float }
+        evidenceGapWeight: { type: number, format: float }
+        userQueryRelevance: { type: number, format: float }
+        freshness: { type: number, format: float }
+        downstreamBlastRadius: { type: number, format: float }
+    DeckRankReason:
+      type: object
+      required: [score, factors, explanation]
+      properties:
+        score: { type: number, format: float }
+        factors: { $ref: '#/components/schemas/DeckRankFactors' }
+        explanation: { type: string }
+    PaneRankReason:
+      type: object
+      required: [paneId, reason]
+      properties:
+        paneId: { type: string }
+        reason: { $ref: '#/components/schemas/DeckRankReason' }
+    JituxEvidenceRef:
+      type: object
+      required: [id, label, uri, capturedAt]
+      properties:
+        id: { type: string }
+        label: { type: string }
+        uri: { type: string }
+        capturedAt: { type: string, format: date-time }
+    ActionSafetyClass:
+      type: string
+      enum: [read_only, bounded_auto, approval_required, manual_only]
+    PreparedAction:
+      type: object
+      required: [id, label, command, safety, ready, requiresApproval, reason]
+      properties:
+        id: { type: string }
+        label: { type: string }
+        command: { type: string }
+        safety: { $ref: '#/components/schemas/ActionSafetyClass' }
+        ready: { type: boolean }
+        requiresApproval: { type: boolean }
+        reason: { type: string }
+        previewRef:
+          type: string
+          description: Optional; omitted when null.
+    JituxSessionError:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        paneId:
+          type: string
+          description: Optional; omitted when null.
+    JituxFrame:
+      description: >
+        Discriminated JITUX frame (serde internally tagged by `type`). Each variant
+        flattens JituxFrameBase fields alongside the discriminator. Source:
+        jmcp-domain/src/jitux.rs JituxFrame.
+      oneOf:
+        - $ref: '#/components/schemas/JituxFrameDeckPatch'
+        - $ref: '#/components/schemas/JituxFramePanePrepare'
+        - $ref: '#/components/schemas/JituxFramePaneUpsert'
+        - $ref: '#/components/schemas/JituxFramePaneCommit'
+        - $ref: '#/components/schemas/JituxFrameFocusChange'
+        - $ref: '#/components/schemas/JituxFrameDeckRankChanged'
+        - $ref: '#/components/schemas/JituxFrameCardGhost'
+        - $ref: '#/components/schemas/JituxFrameCardCommit'
+        - $ref: '#/components/schemas/JituxFrameCardHydrated'
+        - $ref: '#/components/schemas/JituxFrameEvidenceAttach'
+        - $ref: '#/components/schemas/JituxFrameActionReady'
+        - $ref: '#/components/schemas/JituxFrameSessionDone'
+        - $ref: '#/components/schemas/JituxFrameSessionError'
+      discriminator:
+        propertyName: type
+
+    JituxFrameDeckPatch:
+      allOf:
+        - $ref: '#/components/schemas/JituxFrameBase'
+        - type: object
+          required: [type, deck]
+          properties:
+            type: { type: string, const: deck.patch }
+            deck: { $ref: '#/components/schemas/DeckPatch' }
+    JituxFramePanePrepare:
+      allOf:
+        - $ref: '#/components/schemas/JituxFrameBase'
+        - type: object
+          required: [type, pane, reason]
+          properties:
+            type: { type: string, const: pane.prepare }
+            pane: { $ref: '#/components/schemas/PaneVm' }
+            reason: { type: string }
+    JituxFramePaneUpsert:
+      allOf:
+        - $ref: '#/components/schemas/JituxFrameBase'
+        - type: object
+          required: [type, pane]
+          properties:
+            type: { type: string, const: pane.upsert }
+            pane: { $ref: '#/components/schemas/PaneVm' }
+    JituxFramePaneCommit:
+      allOf:
+        - $ref: '#/components/schemas/JituxFrameBase'
+        - type: object
+          required: [type, paneId]
+          properties:
+            type: { type: string, const: pane.commit }
+            paneId: { type: string }
+    JituxFrameFocusChange:
+      allOf:
+        - $ref: '#/components/schemas/JituxFrameBase'
+        - type: object
+          required: [type, paneId, reason]
+          properties:
+            type: { type: string, const: focus.change }
+            paneId: { type: string }
+            reason: { $ref: '#/components/schemas/DeckRankReason' }
+    JituxFrameDeckRankChanged:
+      allOf:
+        - $ref: '#/components/schemas/JituxFrameBase'
+        - type: object
+          required: [type, orderedPaneIds, reasons]
+          properties:
+            type: { type: string, const: deck.rank.changed }
+            orderedPaneIds:
+              type: array
+              items: { type: string }
+            reasons:
+              type: array
+              items: { $ref: '#/components/schemas/PaneRankReason' }
+    JituxFrameCardGhost:
+      allOf:
+        - $ref: '#/components/schemas/JituxFrameBase'
+        - type: object
+          required: [type, pane]
+          properties:
+            type: { type: string, const: card.ghost }
+            pane: { $ref: '#/components/schemas/PaneVm' }
+    JituxFrameCardCommit:
+      allOf:
+        - $ref: '#/components/schemas/JituxFrameBase'
+        - type: object
+          required: [type, paneId]
+          properties:
+            type: { type: string, const: card.commit }
+            paneId: { type: string }
+    JituxFrameCardHydrated:
+      allOf:
+        - $ref: '#/components/schemas/JituxFrameBase'
+        - type: object
+          required: [type, paneId, preparedTabs]
+          properties:
+            type: { type: string, const: card.hydrated }
+            paneId: { type: string }
+            preparedTabs:
+              type: array
+              items: { $ref: '#/components/schemas/PreparedTab' }
+    JituxFrameEvidenceAttach:
+      allOf:
+        - $ref: '#/components/schemas/JituxFrameBase'
+        - type: object
+          required: [type, paneId, evidence]
+          properties:
+            type: { type: string, const: evidence.attach }
+            paneId: { type: string }
+            evidence:
+              type: array
+              items: { $ref: '#/components/schemas/JituxEvidenceRef' }
+            freshnessMs:
+              type: integer
+              minimum: 0
+              description: Optional; omitted when null.
+            confidence:
+              type: number
+              format: float
+              description: Optional; omitted when null.
+    JituxFrameActionReady:
+      allOf:
+        - $ref: '#/components/schemas/JituxFrameBase'
+        - type: object
+          required: [type, paneId, action]
+          properties:
+            type: { type: string, const: action.ready }
+            paneId: { type: string }
+            action: { $ref: '#/components/schemas/PreparedAction' }
+    JituxFrameSessionDone:
+      allOf:
+        - $ref: '#/components/schemas/JituxFrameBase'
+        - type: object
+          required: [type, summary]
+          properties:
+            type: { type: string, const: session.done }
+            summary: { type: string }
+    JituxFrameSessionError:
+      allOf:
+        - $ref: '#/components/schemas/JituxFrameBase'
+        - type: object
+          required: [type, error]
+          properties:
+            type: { type: string, const: session.error }
+            error: { $ref: '#/components/schemas/JituxSessionError' }
+
+    # ---- PlanDAG (mirrors contracts/openapi/jmcp-api.openapi.yaml; jmcp-domain/src/toolplane.rs) — camelCase ----
+    RiskTier:
+      type: string
+      enum: [r0, r1, r2, r3, r4, r5]
+    PlanStatus:
+      type: string
+      enum: [draft, ready, executing, completed, cancelled, failed, denied]
+    PlanStepStatus:
+      type: string
+      enum: [pending, ready, running, completed, blocked, cancelled, failed]
+    Evidence:
+      type: object
+      required: [kind, uri, captured_at]
+      properties:
+        kind: { type: string }
+        uri: { type: string }
+        captured_at: { type: string, format: date-time }
+    PlanNode:
+      type: object
+      required: [id, title, riskTier, status, requiresApproval, dependsOn]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        capabilityId:
+          type: string
+          description: Optional capability id (null when the node has none).
+        riskTier: { $ref: '#/components/schemas/RiskTier' }
+        status: { $ref: '#/components/schemas/PlanStepStatus' }
+        requiresApproval: { type: boolean }
+        dependsOn:
+          type: array
+          items: { type: string }
+    PlanEdge:
+      type: object
+      required: [from, to]
+      properties:
+        from: { type: string }
+        to: { type: string }
+    PlanDAG:
+      type: object
+      required: [id, title, objective, status, riskTier, nodes, edges, evidence, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        objective: { type: string }
+        status: { $ref: '#/components/schemas/PlanStatus' }
+        riskTier: { $ref: '#/components/schemas/RiskTier' }
+        nodes:
+          type: array
+          items: { $ref: '#/components/schemas/PlanNode' }
+        edges:
+          type: array
+          items: { $ref: '#/components/schemas/PlanEdge' }
+        evidence:
+          type: array
+          items: { $ref: '#/components/schemas/Evidence' }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
