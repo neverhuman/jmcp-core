@@ -1,10 +1,10 @@
 //! Runtime glue for two-way Telegram voice approvals.
 //!
-//! Inbound: a voice note → download (`getFile`) → ASR sidecar → the pure
+//! Inbound: a voice note → download (`getFile`) → ASR daemon → the pure
 //! [`evaluate_voice_approval`] decision → apply via the same
 //! `decide_approval_by_token` path as typed `/approve` → reply.
 //! Outbound: every reply is sent as text and (optionally) spoken back as a
-//! Telegram voice note via the TTS sidecar (`sendVoice`).
+//! Telegram voice note via the TTS daemon (`sendVoice`).
 //!
 //! All speech I/O is isolated here; the decision logic lives in
 //! [`crate::voice_approval`] and is unit-tested without any network.
@@ -27,7 +27,7 @@ pub struct VoiceContext {
 
 impl VoiceContext {
     /// Build from `JMCP_ASR_URL` / `JMCP_TTS_URL` (defaulting to the local
-    /// sidecar ports). `speak_replies` also sends each reply as a voice note.
+    /// speech daemon ports). `speak_replies` also sends each reply as a voice note.
     pub fn from_env(book: VoiceChallengeBook, speak_replies: bool) -> Self {
         Self {
             asr: AsrClient::from_env(),

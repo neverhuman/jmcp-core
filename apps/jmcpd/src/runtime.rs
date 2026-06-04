@@ -32,7 +32,7 @@ struct Args {
         default_value = "jmcp.telegram.offset"
     )]
     telegram_offset_file: PathBuf,
-    /// Handle inbound voice notes (ASR) and risk-scored spoken approvals; requires the speech sidecars.
+    /// Handle inbound voice notes (ASR) and risk-scored spoken approvals; requires the speech daemon.
     #[arg(long, env = "JMCP_TELEGRAM_VOICE", default_value_t = false)]
     telegram_voice: bool,
     /// Also speak replies back as Telegram voice notes (TTS).

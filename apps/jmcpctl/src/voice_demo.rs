@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 #[path = "voice_demo_tests.rs"]
 mod tests;
 
-/// Rust replacement for the old Python Telegram voice demo.
+/// Telegram voice demo backed by the Rust speech daemon.
 ///
 /// The demo keeps the same three behaviors:
 /// - discover Telegram updates and report chat ids;

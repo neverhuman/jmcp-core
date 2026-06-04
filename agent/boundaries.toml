@@ -1,6 +1,6 @@
 [stack]
-id = "rust-ts-vite-react-postgres-bounded-python"
-version = "0.4.0"
+id = "rust-ts-vite-react"
+version = "0.5.0"
 
 [rust]
 domain_paths = ["crates/domain", "crates/*/src/domain"]
@@ -22,9 +22,6 @@ forbidden_domain_imports = [
 web_paths = ["apps/web", "packages/web", "packages/ui"]
 forbidden_web_imports = ["sqlx", "pg", "postgres", "mysql", "better-sqlite3", "@aws-sdk/client-s3"]
 generated_contract_paths = ["contracts/generated"]
-
-[python]
-allowed_truth_paths = ["python/ai-service"]
 
 [queues]
 adapter_paths = ["crates/adapters/queues", "crates/adapters/src/queues"]

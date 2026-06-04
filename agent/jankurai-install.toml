@@ -14,7 +14,7 @@ schema_contract_version = "1.9.0"
 schema_version = "1.0.0"
 source_url = "https://github.com/jeppsontaylor/Jankurai.git"
 standard_version = "0.9.0"
-target_stack_id = "rust-ts-vite-react-postgres-bounded-python"
+target_stack_id = "rust-ts-vite-react"
 update_channel = "stable"
 
 [[templates]]
@@ -271,11 +271,6 @@ path = "docs/install.md"
 hash = "5574624bb54657e4c37ae39c70a8cd367d51d65d711936d5651004439701feb1"
 merge_policy = "merge-marker"
 path = "ops/AGENTS.md"
-
-[[templates]]
-hash = "1c89bf6f83eabda3ed2f5d7096aaa345cc74f0281368f72cea335d1b511dc7a6"
-merge_policy = "merge-marker"
-path = "python/ai-service/AGENTS.md"
 
 [[templates]]
 hash = "977174ecddf3d455f26cacee285fe21f6418730e8c34db253cddbd64e24fd69f"
