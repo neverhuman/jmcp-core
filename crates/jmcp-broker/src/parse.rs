@@ -136,6 +136,33 @@ pub(crate) fn trim_body(body: &str) -> String {
     if trimmed.len() <= MAX {
         trimmed.to_owned()
     } else {
-        format!("{}…", &trimmed[..MAX])
+        // Truncate on a UTF-8 char boundary: an upstream body whose byte MAX
+        // lands inside a multi-byte char would otherwise panic the slice.
+        let end = (0..=MAX)
+            .rev()
+            .find(|&i| trimmed.is_char_boundary(i))
+            .unwrap_or(0);
+        format!("{}…", &trimmed[..end])
+    }
+}
+
+#[cfg(test)]
+mod trim_body_tests {
+    use super::trim_body;
+
+    #[test]
+    fn truncates_on_a_char_boundary_without_panicking() {
+        // 511 ASCII bytes then multi-byte chars, so byte 512 lands inside a char.
+        let body = format!("{}{}", "a".repeat(511), "€".repeat(4));
+        let out = trim_body(&body); // must not panic on a non-boundary slice
+        assert!(out.ends_with('…'));
+        let kept = out.trim_end_matches('…');
+        assert!(kept.len() <= 512);
+        assert!(body.starts_with(kept)); // truncated on a real boundary
+    }
+
+    #[test]
+    fn keeps_short_bodies_verbatim() {
+        assert_eq!(trim_body("  hi  "), "hi");
     }
 }

@@ -297,7 +297,27 @@ fn trim_stream(stream: &[u8]) -> String {
     if trimmed.len() <= MAX {
         trimmed.to_owned()
     } else {
-        format!("{}…", &trimmed[..MAX])
+        // Truncate on a UTF-8 char boundary: stderr whose byte MAX lands inside
+        // a multi-byte char (incl. the U+FFFD replacement char) would panic.
+        let end = (0..=MAX)
+            .rev()
+            .find(|&i| trimmed.is_char_boundary(i))
+            .unwrap_or(0);
+        format!("{}…", &trimmed[..end])
+    }
+}
+
+#[cfg(test)]
+mod trim_stream_tests {
+    use super::trim_stream;
+
+    #[test]
+    fn truncates_on_a_char_boundary_without_panicking() {
+        let mut bytes = vec![b'a'; 511];
+        bytes.extend("€€€€".as_bytes()); // byte 512 lands inside the first '€'
+        let out = trim_stream(&bytes); // must not panic on a non-boundary slice
+        assert!(out.ends_with('…'));
+        assert!(out.trim_end_matches('…').len() <= 512);
     }
 }
 
