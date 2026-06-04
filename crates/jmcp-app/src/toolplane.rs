@@ -1,12 +1,17 @@
 use chrono::Utc;
 use jmcp_domain::{
     AskKind, AskRequest, AskResponse, CapabilityCard, PlanDAG, PlanRequest, ProcessObservation,
-    SideEffectClass, ToolCallMode, ToolCallPlan, ToolCallRequest, ToolCallStatus, ToolObservation,
+    SideEffectClass, ToolCallMode, ToolCallPlan, ToolCallRequest, ToolObservation,
 };
 use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::{AppError, AppResult, AppState};
+#[path = "toolplane_broker.rs"]
+mod broker;
+#[cfg(test)]
+#[path = "toolplane_broker_tests.rs"]
+mod broker_tests;
 #[path = "toolplane_execution.rs"]
 mod execution;
 #[cfg(test)]
@@ -202,10 +207,12 @@ impl AppState {
     ) -> AppResult<ToolObservation> {
         let capability = self.find_capability(capability_id)?;
         let denied = mode == ToolCallMode::Invoke && !capability.risk_tier.auto_allowed();
-        let status = match (mode, denied) {
-            (ToolCallMode::DryRun, _) => ToolCallStatus::DryRunReady,
-            (ToolCallMode::Invoke, true) => ToolCallStatus::Denied,
-            (ToolCallMode::Invoke, false) => ToolCallStatus::Completed,
+        let execution = match (mode, denied) {
+            (ToolCallMode::DryRun, _) => broker::BrokerExecution::dry_run(&capability),
+            (ToolCallMode::Invoke, true) => broker::BrokerExecution::denied(&capability),
+            (ToolCallMode::Invoke, false) => {
+                self.execute_tool_capability(&capability, request.input.clone())
+            }
         };
         let plan = ToolCallPlan {
             id: Uuid::new_v4(),
@@ -222,40 +229,29 @@ impl AppState {
             plan_node_id: association
                 .as_ref()
                 .map(|association| association.node_id.clone()),
-            status,
+            status: execution.status,
             created_at: Utc::now(),
         };
-        let mut output = match mode {
-            ToolCallMode::DryRun => dry_run_output(&capability),
-            ToolCallMode::Invoke if denied => json!({
-                "accepted": false,
-                "reason": "capability requires JMCP lease or explicit approval before invocation",
-                "riskTier": capability.risk_tier,
-                "escalation": capability.escalation,
-            }),
-            ToolCallMode::Invoke => invoke_output(&capability, request.input),
-        };
+        let mut output = execution.output;
         if let Some(reason) = request.reason {
             output["requestReason"] = json!(reason);
         }
+        let mut observation_evidence = vec![evidence(
+            "capability.card",
+            &format!("jmcp://capability/{}", capability.id),
+        )];
+        observation_evidence.extend(execution.evidence);
         let observation = ToolObservation {
             id: Uuid::new_v4(),
             call_id: plan.id,
             capability_id: capability.id.clone(),
             mode,
-            status,
+            status: execution.status,
             output,
-            evidence: vec![evidence(
-                "capability.card",
-                &format!("jmcp://capability/{}", capability.id),
-            )],
-            redacted: true,
+            evidence: observation_evidence,
+            redacted: execution.redacted,
             replay_safe: plan.replay_safe,
-            diagnostic_class: if denied {
-                Some("approval_required".to_owned())
-            } else {
-                None
-            },
+            diagnostic_class: execution.diagnostic_class,
             plan_id: plan.plan_id,
             plan_node_id: plan.plan_node_id.clone(),
             observed_at: Utc::now(),

@@ -323,31 +323,6 @@ pub(super) fn dry_run_output(capability: &CapabilityCard) -> Value {
     })
 }
 
-pub(super) fn invoke_output(capability: &CapabilityCard, input: Value) -> Value {
-    match capability.id.as_str() {
-        "jmcp.capabilities.refresh" => json!({
-            "accepted": true,
-            "operation": "capabilities.refresh",
-            "note": "Use /capabilities/refresh to persist the latest registry snapshot.",
-        }),
-        "jmcp.memory.query" => json!({
-            "accepted": true,
-            "operation": "memory.query",
-            "input": input,
-        }),
-        "veox.status" => json!({
-            "accepted": true,
-            "root": "/home/ubuntu/veox-split",
-            "available": Path::new("/home/ubuntu/veox-split").exists(),
-        }),
-        _ => json!({
-            "accepted": true,
-            "operation": capability.id,
-            "mode": "brokered-read-only",
-        }),
-    }
-}
-
 pub(super) fn ask_route(kind: AskKind, question: &str) -> AskRoute {
     match kind {
         AskKind::Code => AskRoute {

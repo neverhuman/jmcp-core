@@ -10,6 +10,7 @@ async-trait.workspace = true
 chrono.workspace = true
 jcp-core = { path = "../jcp-core" }
 jmcp-attention = { path = "../jmcp-attention" }
+jmcp-broker = { path = "../jmcp-broker" }
 jmcp-domain = { path = "../jmcp-domain" }
 jmcp-store = { path = "../jmcp-store" }
 hex.workspace = true
