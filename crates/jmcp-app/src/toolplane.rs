@@ -1,20 +1,33 @@
 use chrono::{Duration, Utc};
 use jmcp_domain::{
     AskKind, AskRequest, AskResponse, CapabilityCard, MemoryPromotionState, MemoryProposal,
-    MemoryQuery, MemoryRecord, PlanDAG, PlanRequest, PlanStatus, PlanStepStatus,
-    ProcessObservation, SideEffectClass, ToolCallMode, ToolCallPlan, ToolCallRequest,
-    ToolCallStatus, ToolObservation,
+    MemoryQuery, MemoryRecord, PlanDAG, PlanRequest, ProcessObservation, SideEffectClass,
+    ToolCallMode, ToolCallPlan, ToolCallRequest, ToolCallStatus, ToolObservation,
 };
 use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::{AppError, AppResult, AppState};
+#[path = "toolplane_execution.rs"]
+mod execution;
+#[cfg(test)]
+#[path = "toolplane_execution_tests.rs"]
+mod execution_tests;
 #[path = "toolplane_planner.rs"]
 mod planner;
+#[path = "toolplane_stream.rs"]
+mod stream;
 #[path = "toolplane_support.rs"]
 mod support;
 use planner::build_plan_dag;
+use stream::{plan_stream_events_from_parts, tuple_events};
 use support::*;
+
+#[derive(Clone, Debug)]
+struct PlanAssociation {
+    plan_id: Uuid,
+    node_id: String,
+}
 
 impl AppState {
     pub fn list_capabilities(&self) -> AppResult<Vec<CapabilityCard>> {
@@ -108,69 +121,23 @@ impl AppState {
         Ok(self.store.lock().expect("store lock").list_plan_dags()?)
     }
 
+    pub fn plan_stream_events(&self, id: Uuid) -> AppResult<Vec<(String, Value)>> {
+        let store = self.store.lock().expect("store lock");
+        let plan = store
+            .get_plan_dag(id)?
+            .ok_or_else(|| AppError::State(format!("plan not found: {id}")))?;
+        let observations = store.list_tool_observations()?;
+        let escalations = store.list_escalation_packets()?;
+        Ok(tuple_events(plan_stream_events_from_parts(
+            &plan,
+            &observations,
+            &escalations,
+        )))
+    }
+
     pub fn create_plan(&self, request: PlanRequest) -> AppResult<PlanDAG> {
         let capabilities = self.list_capabilities()?;
         let plan = build_plan_dag(request, &capabilities)?;
-        self.store
-            .lock()
-            .expect("store lock")
-            .record_plan_dag(&plan)?;
-        Ok(plan)
-    }
-
-    pub fn execute_plan(&self, id: Uuid) -> AppResult<PlanDAG> {
-        let mut plan = self
-            .store
-            .lock()
-            .expect("store lock")
-            .get_plan_dag(id)?
-            .ok_or_else(|| AppError::State(format!("plan not found: {id}")))?;
-        if plan.risk_tier.requires_lease() || plan.risk_tier.requires_approval_gate() {
-            plan.status = PlanStatus::Denied;
-            plan.updated_at = Utc::now();
-            for node in &mut plan.nodes {
-                node.status = PlanStepStatus::Blocked;
-            }
-            let packet = escalation_for(
-                plan.risk_tier,
-                "Plan execution requires a lease or approval gate",
-                format!("Plan {} cannot execute automatically", plan.id),
-            );
-            let store = self.store.lock().expect("store lock");
-            store.record_plan_dag(&plan)?;
-            store.record_escalation_packet(&packet)?;
-            return Ok(plan);
-        }
-        plan.status = PlanStatus::Completed;
-        plan.updated_at = Utc::now();
-        for node in &mut plan.nodes {
-            node.status = PlanStepStatus::Completed;
-        }
-        plan.evidence.push(evidence(
-            "plan.executed",
-            &format!("jmcp://plan/{id}/executed"),
-        ));
-        self.store
-            .lock()
-            .expect("store lock")
-            .record_plan_dag(&plan)?;
-        Ok(plan)
-    }
-
-    pub fn cancel_plan(&self, id: Uuid) -> AppResult<PlanDAG> {
-        let mut plan = self
-            .store
-            .lock()
-            .expect("store lock")
-            .get_plan_dag(id)?
-            .ok_or_else(|| AppError::State(format!("plan not found: {id}")))?;
-        plan.status = PlanStatus::Cancelled;
-        plan.updated_at = Utc::now();
-        for node in &mut plan.nodes {
-            if matches!(node.status, PlanStepStatus::Pending | PlanStepStatus::Ready) {
-                node.status = PlanStepStatus::Cancelled;
-            }
-        }
         self.store
             .lock()
             .expect("store lock")
@@ -276,6 +243,16 @@ impl AppState {
         request: ToolCallRequest,
         mode: ToolCallMode,
     ) -> AppResult<ToolObservation> {
+        self.broker_tool_call_with_plan(capability_id, request, mode, None)
+    }
+
+    fn broker_tool_call_with_plan(
+        &self,
+        capability_id: &str,
+        request: ToolCallRequest,
+        mode: ToolCallMode,
+        association: Option<PlanAssociation>,
+    ) -> AppResult<ToolObservation> {
         let capability = self.find_capability(capability_id)?;
         let denied = mode == ToolCallMode::Invoke && !capability.risk_tier.auto_allowed();
         let status = match (mode, denied) {
@@ -294,8 +271,10 @@ impl AppState {
             replay_safe: mode == ToolCallMode::DryRun
                 || capability.side_effects == SideEffectClass::ReadOnly,
             idempotency_key: request.idempotency_key,
-            plan_id: None,
-            plan_node_id: None,
+            plan_id: association.as_ref().map(|association| association.plan_id),
+            plan_node_id: association
+                .as_ref()
+                .map(|association| association.node_id.clone()),
             status,
             created_at: Utc::now(),
         };

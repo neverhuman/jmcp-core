@@ -105,18 +105,19 @@ pub(crate) async fn stream_plan(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>> {
-    let data = match state
-        .list_plans()
-        .ok()
-        .and_then(|plans| plans.into_iter().find(|plan| plan.id == id))
-        .and_then(|plan| serde_json::to_string(&plan).ok())
-    {
-        Some(data) => data,
-        None => json!({ "error": format!("plan not found: {id}") }).to_string(),
-    };
-    Sse::new(tokio_stream::iter([Ok(Event::default()
-        .event("jmcp.plan")
-        .data(data))]))
+    let events = state.plan_stream_events(id).unwrap_or_else(|err| {
+        vec![(
+            "jmcp.plan.error".to_owned(),
+            json!({ "error": err.to_string() }),
+        )]
+    });
+    Sse::new(tokio_stream::iter(events.into_iter().map(
+        |(event_name, data)| {
+            let data = serde_json::to_string(&data)
+                .unwrap_or_else(|err| json!({ "error": err.to_string() }).to_string());
+            Ok(Event::default().event(event_name).data(data))
+        },
+    )))
 }
 
 pub(crate) async fn query_memory(
@@ -168,6 +169,7 @@ pub(crate) async fn record_process_observation(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::{http::header, response::IntoResponse};
     use jmcp_store::SqliteStore;
     use serde_json::json;
 
@@ -226,5 +228,31 @@ mod tests {
         assert_eq!(value["status"], "denied");
         let calls = state.tool_calls().unwrap();
         assert_eq!(calls["escalations"].as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn plan_stream_route_returns_sse_response() {
+        let state = test_state();
+        let Json(value) = create_plan(
+            State(state.clone()),
+            Json(PlanRequest {
+                title: String::new(),
+                objective: "Trace repo code ownership".to_owned(),
+                steps: Vec::new(),
+                risk_tier: None,
+            }),
+        )
+        .await
+        .unwrap();
+        let id = Uuid::parse_str(value["id"].as_str().unwrap()).unwrap();
+        state.execute_plan(id).unwrap();
+
+        let response = stream_plan(State(state), Path(id)).await.into_response();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(response.headers()[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .contains("text/event-stream"));
     }
 }
