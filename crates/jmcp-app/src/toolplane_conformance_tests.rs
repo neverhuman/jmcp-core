@@ -575,3 +575,62 @@ fn dry_run_r4_capability_yields_dry_run_ready_without_denial() {
     // DryRun is not a denial, so no escalation packet is persisted.
     assert_eq!(count_escalations(&state), 0);
 }
+
+// ---------------------------------------------------------------------------
+// Group 8 — Completeness guard: the conformance matrix stays exhaustive.
+// ---------------------------------------------------------------------------
+
+/// Every capability card returned by `builtin_capabilities()` must be exercised by
+/// a governed execute-path test in this module. `COVERED` is the contract: adding a
+/// capability to the registry without listing it here (and writing its assertions
+/// above) fails this test, so the matrix cannot silently fall behind the registry.
+/// This is also the self-containment guard — a new capability that needs a live
+/// service has no offline conformance entry, and this test catches the omission.
+#[test]
+fn every_builtin_capability_has_conformance_coverage() {
+    const COVERED: &[&str] = &[
+        "jmcp.capabilities.refresh",
+        "jmcp.ask",
+        "jmcp.ask.code",
+        "jmcp.plan.create",
+        "jmcp.memory.query",
+        "jmcp.memory.propose",
+        "jmcp.process.observe",
+        "local.pty.observe",
+        "jeryu.codegraph.query",
+        "jeryu.system.snapshot",
+        "jeryu.ci.evidence",
+        "jankurai.proof.audit",
+        "jankurai.risk.repair-plan",
+        "jekko.reason",
+        "zyal.run",
+        "jailgun.run",
+        "veox.submit",
+        "veox.status",
+        "veox.results",
+        "veox.import",
+        "veox.publication-plan",
+    ];
+
+    let declared: std::collections::BTreeSet<String> =
+        crate::toolplane::support::builtin_capabilities()
+            .into_iter()
+            .map(|card| card.id)
+            .collect();
+    let covered: std::collections::BTreeSet<String> =
+        COVERED.iter().map(|id| (*id).to_owned()).collect();
+
+    let uncovered: Vec<&String> = declared.difference(&covered).collect();
+    assert!(
+        uncovered.is_empty(),
+        "capability cards without conformance coverage: {uncovered:?} — add a governed \
+         execute-path test in this module and list the id in COVERED",
+    );
+
+    let undeclared: Vec<&String> = covered.difference(&declared).collect();
+    assert!(
+        undeclared.is_empty(),
+        "COVERED lists ids that builtin_capabilities() no longer declares: {undeclared:?} \
+         — remove them or restore the capability card",
+    );
+}
