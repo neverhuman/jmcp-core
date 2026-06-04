@@ -7,8 +7,11 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-pub(crate) fn fleet_board_path() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".jankurai/fleet-board.json"))
+pub(crate) fn fleet_board_path() -> PathBuf {
+    if let Some(home) = std::env::var_os("HOME") {
+        return PathBuf::from(home).join(".jankurai/fleet-board.json");
+    }
+    PathBuf::from(".jankurai/fleet-board.json")
 }
 
 pub(crate) fn artifact_state_for(
@@ -175,10 +178,10 @@ pub(crate) fn home_dir() -> Option<PathBuf> {
 }
 
 pub(crate) fn now_epoch() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs() as i64)
-        .unwrap_or_default()
+    match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(duration) => duration.as_secs() as i64,
+        Err(_) => 0,
+    }
 }
 
 pub(crate) fn newest_mtime_epoch(path: &Path) -> Option<i64> {

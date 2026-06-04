@@ -302,7 +302,7 @@ fn autonomous_action_submission_uses_signed_zyal_work_order_path() {
     );
     assert_eq!(
         work_order.task.payload["execution_boundary"]["pty"],
-        "disabled_by_default"
+        "pty_disabled"
     );
     assert!(state.list_approval_challenges().unwrap().is_empty());
     assert_eq!(state.list_work_orders().unwrap().len(), 1);
@@ -479,7 +479,7 @@ fn microtask_payloads_preserve_evidence_caps_and_resource_intent() {
             "pr_export_only"
         );
         assert_eq!(payload["execution_boundary"]["direct_persistence"], false);
-        assert_eq!(payload["execution_boundary"]["pty"], "disabled_by_default");
+        assert_eq!(payload["execution_boundary"]["pty"], "pty_disabled");
         assert!(!payload["execution_boundary"]["allowed_slices"]
             .as_array()
             .unwrap()
@@ -611,7 +611,7 @@ fn control_plane_summary_reports_repos_workcells_policy_and_versions() {
         .expect("microtask workcell");
     assert_eq!(workcell.repo, "Jankurai");
     assert_eq!(workcell.persistence, "pr_export_only");
-    assert_eq!(workcell.pty, "disabled_by_default");
+    assert_eq!(workcell.pty, "pty_disabled");
     assert_eq!(workcell.allowed_slice, vec!["Jankurai".to_owned()]);
     assert!(summary.policy.sandbox_required);
     assert!(!summary.policy.direct_persistence_allowed);

@@ -51,10 +51,10 @@ pub(crate) async fn jailgun_setup(
     State(state): State<AppState>,
     Json(request): Json<JailgunSetupRequest>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    let endpoint = request
-        .endpoint
-        .or(request.url)
-        .ok_or_else(|| bad_request("url is required"))?;
+    let endpoint = match request.endpoint.or(request.url) {
+        Some(endpoint) => endpoint,
+        None => return Err(bad_request("url is required")),
+    };
     let endpoint = normalized_jailgun_url(&endpoint).map_err(bad_request)?;
     if request.token.trim().is_empty() {
         return Err(bad_request("token is required"));
@@ -86,8 +86,7 @@ async fn probe_jailgun(
 ) -> anyhow::Result<JailgunRegistration> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .unwrap_or_else(|_| reqwest::Client::new());
+        .build()?;
     let mut last_error = None;
     let mcp_reachable = match call_mcp(&client, endpoint, token, "initialize", json!({})).await {
         Ok(_) => true,

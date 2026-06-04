@@ -6,7 +6,7 @@ use crate::routes_fleet_board_support::{
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -94,7 +94,7 @@ pub(crate) async fn fleet_board() -> Json<Value> {
 }
 
 fn read_fleet_board() -> FleetBoardPayload {
-    let path = fleet_board_path().unwrap_or_else(|| PathBuf::from(".jankurai/fleet-board.json"));
+    let path = fleet_board_path();
     read_fleet_board_at(&path)
 }
 
@@ -102,13 +102,13 @@ fn read_fleet_board_at(path: &Path) -> FleetBoardPayload {
     match std::fs::read_to_string(path) {
         Ok(text) => match parse_fleet_board_text(&text) {
             Ok(board) => board,
-            Err(err) => fallback_fleet_board(format!("{}: {err}", path.to_string_lossy())),
+            Err(err) => degraded_fleet_board(format!("{}: {err}", path.to_string_lossy())),
         },
-        Err(err) => fallback_fleet_board(format!("{}: {err}", path.to_string_lossy())),
+        Err(err) => degraded_fleet_board(format!("{}: {err}", path.to_string_lossy())),
     }
 }
 
-fn fallback_fleet_board(reason: String) -> FleetBoardPayload {
+fn degraded_fleet_board(reason: String) -> FleetBoardPayload {
     FleetBoardPayload {
         generated_at_note: format!("fleet board unavailable: {reason}"),
         schema: "fleet-board.schema.md".to_owned(),
@@ -145,10 +145,14 @@ fn parse_fleet_board_text(text: &str) -> Result<FleetBoardPayload, String> {
         })
         .collect::<Vec<_>>();
     Ok(FleetBoardPayload {
-        generated_at_note: string_field(&value, "generated_at_note")
-            .unwrap_or_else(|| "fleet board generated without note".to_owned()),
-        schema: string_field(&value, "schema")
-            .unwrap_or_else(|| "fleet-board.schema.md".to_owned()),
+        generated_at_note: match string_field(&value, "generated_at_note") {
+            Some(note) => note,
+            None => "fleet board generated without note".to_owned(),
+        },
+        schema: match string_field(&value, "schema") {
+            Some(schema) => schema,
+            None => "fleet-board.schema.md".to_owned(),
+        },
         totals: normalize_fleet_board_totals(root.get("totals"), &repos),
         repos,
         errors: normalize_fleet_board_errors(root.get("errors")),
@@ -177,9 +181,10 @@ fn normalize_fleet_board_repo(
         .or_else(|| newest_mtime_epoch(&Path::new(&path).join("target").join("release")));
     let last_tests_epoch = i64_field(value, "last_tests_epoch");
     let score_source = optional_string_field(value, "score_source");
-    let score_freshness = string_field(value, "score_freshness").unwrap_or_else(|| {
-        infer_score_freshness(score_source.as_deref(), last_commit_epoch, last_tests_epoch)
-    });
+    let score_freshness = match string_field(value, "score_freshness") {
+        Some(freshness) => freshness,
+        None => infer_score_freshness(score_source.as_deref(), last_commit_epoch, last_tests_epoch),
+    };
     let main_ci_age_seconds = match (
         bool_field(value, "ci_configured").unwrap_or(false),
         last_tests_epoch,
@@ -250,9 +255,12 @@ fn normalize_fleet_board_totals(
         audited: usize_field(raw, "audited")
             .or_else(|| usize_field(raw, "scored"))
             .unwrap_or(scored),
-        failed: usize_field(raw, "failed")
+        failed: match usize_field(raw, "failed")
             .or_else(|| raw.get("unscored").and_then(Value::as_array).map(Vec::len))
-            .unwrap_or_else(|| repos.len().saturating_sub(scored)),
+        {
+            Some(failed) => failed,
+            None => repos.len().saturating_sub(scored),
+        },
         min_score: i32_field(raw, "min_score").or_else(|| scores.iter().min().copied()),
         max_score: i32_field(raw, "max_score").or_else(|| scores.iter().max().copied()),
         average_score: f64_field(raw, "average_score").or_else(|| {

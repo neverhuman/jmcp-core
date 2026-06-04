@@ -55,12 +55,15 @@ pub struct DispatchReport {
 /// True when the work order was minted by the microtask planner
 /// (`payload.metadata.microtask == true`), vs a user submission or a coarser action.
 fn is_microtask(work_order: &WorkOrder) -> bool {
-    work_order
+    match work_order
         .task
         .payload
         .pointer("/metadata/microtask")
         .and_then(Value::as_bool)
-        .unwrap_or(false)
+    {
+        Some(microtask) => microtask,
+        None => false,
+    }
 }
 
 /// The auto-dispatch gate: a `Submitted` microtask that is evidence-only and
@@ -71,14 +74,14 @@ fn is_auto_dispatchable(work_order: &WorkOrder) -> bool {
         return false;
     }
     let payload = &work_order.task.payload;
-    let evidence_oriented = payload
-        .get("evidence_oriented")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let live = payload
-        .get("live")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let evidence_oriented = match payload.get("evidence_oriented").and_then(Value::as_bool) {
+        Some(evidence_oriented) => evidence_oriented,
+        None => false,
+    };
+    let live = match payload.get("live").and_then(Value::as_bool) {
+        Some(live) => live,
+        None => false,
+    };
     (is_microtask(work_order) && evidence_oriented && !live && has_workcell_boundary(payload))
         || is_bounded_zyal_run(work_order)
 }
@@ -92,10 +95,10 @@ fn is_bounded_zyal_run(work_order: &WorkOrder) -> bool {
         .pointer("/metadata/submitted_by")
         .and_then(Value::as_str)
         == Some("jmcp.full_auto");
-    let live = payload
-        .get("live")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let live = match payload.get("live").and_then(Value::as_bool) {
+        Some(live) => live,
+        None => false,
+    };
     full_auto && !live && has_workcell_boundary(payload)
 }
 
@@ -103,23 +106,22 @@ fn has_workcell_boundary(payload: &Value) -> bool {
     let Some(boundary) = payload.get("execution_boundary") else {
         return false;
     };
-    let workcell = boundary
-        .get("workcell")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let persistence = boundary
-        .get("persistence")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let direct_persistence = boundary
-        .get("direct_persistence")
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
-    let has_slice = boundary
-        .get("allowed_slices")
-        .and_then(Value::as_array)
-        .map(|slices| !slices.is_empty())
-        .unwrap_or(false);
+    let workcell = match boundary.get("workcell").and_then(Value::as_bool) {
+        Some(workcell) => workcell,
+        None => false,
+    };
+    let persistence = match boundary.get("persistence").and_then(Value::as_str) {
+        Some(persistence) => persistence,
+        None => "",
+    };
+    let direct_persistence = match boundary.get("direct_persistence").and_then(Value::as_bool) {
+        Some(direct_persistence) => direct_persistence,
+        None => true,
+    };
+    let has_slice = match boundary.get("allowed_slices").and_then(Value::as_array) {
+        Some(slices) => !slices.is_empty(),
+        None => false,
+    };
     workcell && persistence == "pr_export_only" && !direct_persistence && has_slice
 }
 

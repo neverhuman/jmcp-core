@@ -230,7 +230,7 @@ async fn dispatch_ignores_user_submitted_zyal_work_order() {
                 "allowed_slices": ["."],
                 "persistence": "pr_export_only",
                 "direct_persistence": false,
-                "pty": "disabled_by_default"
+                "pty": "pty_disabled"
             }
         }),
     ));
@@ -314,7 +314,7 @@ async fn dispatch_skips_microtask_with_direct_persistence_boundary() {
                 "allowed_slices": ["."],
                 "persistence": "direct_workspace_write",
                 "direct_persistence": true,
-                "pty": "disabled_by_default"
+                "pty": "pty_disabled"
             }
         }),
     ));

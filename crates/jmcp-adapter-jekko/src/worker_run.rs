@@ -8,7 +8,7 @@
 //! work-order -> evidence mapping is unchanged.
 //!
 //! The wire payload is handled through explicit typed branches: a thin or
-//! malformed router response maps to a deterministic fallback branch, while a
+//! malformed router response maps to a deterministic thin-response branch, while a
 //! structured response is parsed field-by-field. Failures are fail-closed: an
 //! unreachable router, an error body, or a detached run that never settles
 //! returns an error, never a silent empty result. The bearer token is read from
@@ -221,7 +221,7 @@ fn job_id_of(structured: &Value) -> Option<String> {
 /// normalized [`JekkoRunOutcome`]. No network, no clock: deterministic so the
 /// mapping is unit-tested in isolation.
 ///
-/// - `run_ref` = `job_id` (fallback `"jnoccio-worker"`).
+/// - `run_ref` = `job_id` (thin response id `"jnoccio-worker"`).
 /// - `assistant_text` = `summary`, else `raw_model_summary`.
 /// - `artifacts` = one `kind:"file"` artifact per `report.file_changes` entry,
 ///   `reference` = path, `digest` = `after_sha256`.
@@ -241,7 +241,10 @@ pub fn map_worker_outcome(structured: &Value) -> JekkoRunOutcome {
 }
 
 fn map_structured_worker(worker: WorkerStructured) -> JekkoRunOutcome {
-    let status = worker.status.as_deref().unwrap_or_default();
+    let status = match worker.status.as_deref() {
+        Some(status) => status,
+        None => "",
+    };
     let success = status == "succeeded";
 
     let assistant_text = match non_empty_owned(worker.summary) {
@@ -314,8 +317,12 @@ fn worker_report(value: Option<&serde_json::Value>) -> WorkerReport {
 
 fn worker_file_change(value: &Value) -> Option<WorkerFileChange> {
     let change = value.as_object()?;
+    let path = match string_value(change.get("path")) {
+        Some(path) if !path.is_empty() => path,
+        _ => return None,
+    };
     Some(WorkerFileChange {
-        path: string_value(change.get("path")).unwrap_or_default(),
+        path,
         before_sha256: string_value(change.get("before_sha256")),
         after_sha256: string_value(change.get("after_sha256")),
     })

@@ -82,7 +82,7 @@ fn microtask_payload(
             },
             "persistence": "pr_export_only",
             "direct_persistence": false,
-            "pty": "disabled_by_default"
+            "pty": "pty_disabled"
         },
         "metadata": {
             "microtask": true,

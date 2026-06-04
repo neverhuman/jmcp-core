@@ -80,17 +80,14 @@ pub(super) fn changed_files_for_repo(repo: &str, work_orders: &[&WorkOrder]) -> 
 }
 
 fn changed_files(payload: &Value) -> Vec<String> {
-    payload
-        .pointer("/changed_files")
-        .and_then(Value::as_array)
-        .map(|files| {
-            files
-                .iter()
-                .filter_map(Value::as_str)
-                .map(ToOwned::to_owned)
-                .collect()
-        })
-        .unwrap_or_default()
+    match payload.pointer("/changed_files").and_then(Value::as_array) {
+        Some(files) => files
+            .iter()
+            .filter_map(Value::as_str)
+            .map(ToOwned::to_owned)
+            .collect(),
+        None => Vec::new(),
+    }
 }
 
 pub(super) fn workcell_id(work_order: &WorkOrder) -> String {
@@ -98,23 +95,26 @@ pub(super) fn workcell_id(work_order: &WorkOrder) -> String {
 }
 
 pub(super) fn allowed_slice(work_order: &WorkOrder) -> Vec<String> {
-    work_order
+    match work_order
         .task
         .payload
         .pointer("/execution_boundary/allowed_slice")
         .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .map(ToOwned::to_owned)
-                .collect()
-        })
-        .unwrap_or_else(|| vec![repo_for_work_order(work_order)])
+    {
+        Some(items) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(ToOwned::to_owned)
+            .collect(),
+        None => vec![repo_for_work_order(work_order)],
+    }
 }
 
 pub(super) fn repo_for_work_order(work_order: &WorkOrder) -> String {
-    repo_hint_for_work_order(work_order).unwrap_or_else(|| normalize_repo(&work_order.subject))
+    match repo_hint_for_work_order(work_order) {
+        Some(repo) => repo,
+        None => normalize_repo(&work_order.subject),
+    }
 }
 
 fn repo_hint_for_work_order(work_order: &WorkOrder) -> Option<String> {
@@ -380,5 +380,8 @@ pub(super) fn runtime_inventory_cards() -> Vec<InventoryCard> {
 }
 
 fn uuid(value: &str) -> Uuid {
-    Uuid::parse_str(value).unwrap_or_else(|_| Uuid::new_v4())
+    match Uuid::parse_str(value) {
+        Ok(uuid) => uuid,
+        Err(_) => Uuid::new_v4(),
+    }
 }

@@ -162,7 +162,7 @@ fn action_payload(
             },
             "persistence": "pr_export_only",
             "direct_persistence": false,
-            "pty": "disabled_by_default"
+            "pty": "pty_disabled"
         },
         "metadata": {
             "submitted_by": SUBMITTED_BY,

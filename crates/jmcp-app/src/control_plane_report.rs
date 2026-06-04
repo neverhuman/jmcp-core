@@ -239,18 +239,24 @@ fn workcell_statuses(
         .map(|work_order| WorkcellStatus {
             id: workcell_id(work_order),
             repo: repo_for_work_order(work_order),
-            agent: string_at(&work_order.task.payload, &["/metadata/submitted_by"])
-                .unwrap_or_else(|| agent_for_kind(&work_order.task.kind)),
+            agent: match string_at(&work_order.task.payload, &["/metadata/submitted_by"]) {
+                Some(agent) => agent,
+                None => agent_for_kind(&work_order.task.kind),
+            },
             task: work_order.task.kind.clone(),
             status: format!("{:?}", work_order.status).to_lowercase(),
             allowed_slice: allowed_slice(work_order),
-            persistence: string_at(
+            persistence: match string_at(
                 &work_order.task.payload,
                 &["/execution_boundary/persistence"],
-            )
-            .unwrap_or_else(|| "pr_export_only".to_owned()),
-            pty: string_at(&work_order.task.payload, &["/execution_boundary/pty"])
-                .unwrap_or_else(|| "disabled_by_default".to_owned()),
+            ) {
+                Some(persistence) => persistence,
+                None => "pr_export_only".to_owned(),
+            },
+            pty: match string_at(&work_order.task.payload, &["/execution_boundary/pty"]) {
+                Some(pty) => pty,
+                None => "pty_disabled".to_owned(),
+            },
             updated_at: work_order.updated_at,
             overdue: is_overdue(work_order, now),
             stuck: is_stuck(work_order),

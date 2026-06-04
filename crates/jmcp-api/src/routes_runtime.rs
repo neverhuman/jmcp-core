@@ -152,8 +152,14 @@ pub(crate) async fn universe(State(state): State<AppState>) -> Json<Value> {
 
     let systems = state.systems();
     let service_cards = state.service_cards();
-    let work_orders = state.list_work_orders().unwrap_or_else(|_| Vec::new());
-    let leases = state.list_leases().unwrap_or_else(|_| Vec::new());
+    let work_orders = match state.list_work_orders() {
+        Ok(work_orders) => work_orders,
+        Err(_) => Vec::new(),
+    };
+    let leases = match state.list_leases() {
+        Ok(leases) => leases,
+        Err(_) => Vec::new(),
+    };
 
     let universe = compose_universe(systems, service_cards, work_orders, leases, ecosystem);
     Json(json!(universe))
@@ -182,10 +188,16 @@ pub(crate) async fn events(
     State(state): State<AppState>,
     Query(query): Query<EventsQuery>,
 ) -> Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>> {
-    let mut after = query.after.unwrap_or_default();
+    let mut after = match query.after {
+        Some(after) => after,
+        None => 0,
+    };
     let stream = IntervalStream::new(tokio::time::interval(std::time::Duration::from_secs(1))).map(
         move |_| {
-            let events = state.events_after(after).unwrap_or_default();
+            let events = match state.events_after(after) {
+                Ok(events) => events,
+                Err(_) => Vec::new(),
+            };
             if let Some(last) = events.last() {
                 after = last.id;
             }

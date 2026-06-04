@@ -2,8 +2,8 @@ use super::*;
 use std::fs;
 
 #[test]
-fn fleet_board_fallback_is_empty_and_valid() {
-    let board = fallback_fleet_board("missing".to_owned());
+fn fleet_board_degraded_payload_is_empty_and_valid() {
+    let board = degraded_fleet_board("missing".to_owned());
 
     assert_eq!(board.schema, "fleet-board.schema.md");
     assert!(board.repos.is_empty());
@@ -11,7 +11,7 @@ fn fleet_board_fallback_is_empty_and_valid() {
 }
 
 #[test]
-fn fleet_board_parses_legacy_live_shape_and_totals_aliases() {
+fn fleet_board_parses_compat_live_shape_and_totals_aliases() {
     let board = parse_fleet_board_text(
         r#"{
           "generated_at_note": "cache-sourced live board",
@@ -137,7 +137,7 @@ fn fleet_board_parses_v2_rows_with_fresh_cached_and_outdated_freshness() {
 }
 
 #[test]
-fn fleet_board_read_fallback_handles_missing_and_malformed_files() {
+fn fleet_board_read_degraded_handles_missing_and_malformed_files() {
     let missing_path =
         std::env::temp_dir().join(format!("jmcp-missing-fleet-board-{}.json", now_epoch()));
     let missing = read_fleet_board_at(&missing_path);
