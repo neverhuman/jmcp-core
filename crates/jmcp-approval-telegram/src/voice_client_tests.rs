@@ -135,3 +135,34 @@ async fn send_voice_surfaces_api_rejection() {
         Err(crate::TelegramApprovalError::ApiRejected(_))
     ));
 }
+
+#[tokio::test]
+async fn download_file_rejection_does_not_leak_bot_token() {
+    // The file-download URL embeds the bot token (.../bot<TOKEN>/...). A non-2xx
+    // must surface as a status-only error, never the token-bearing reqwest URL.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 8192];
+            let _ = stream.read(&mut buf);
+            let body = b"not found";
+            let header = format!(
+                "HTTP/1.1 404 Not Found\r\ncontent-type: text/plain\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(header.as_bytes());
+            let _ = stream.write_all(body);
+        }
+    });
+    let err = client_for(&format!("http://{addr}"))
+        .download_file("voice/secret_path.oga")
+        .await
+        .expect_err("a 404 file download must be an error");
+    let rendered = err.to_string();
+    assert!(
+        !rendered.contains("test-token"),
+        "the bot token must not appear in the surfaced error: {rendered}"
+    );
+    assert!(matches!(err, crate::TelegramApprovalError::ApiRejected(_)));
+}

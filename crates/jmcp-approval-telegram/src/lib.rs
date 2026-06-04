@@ -41,7 +41,12 @@ impl TelegramBotClient {
     pub fn new(config: TelegramConfig) -> Self {
         Self {
             config,
-            http: reqwest::Client::new(),
+            // connect_timeout bounds a half-open connect without capping the
+            // getUpdates long-poll, which legitimately holds the response open.
+            http: reqwest::Client::builder()
+                .connect_timeout(std::time::Duration::from_secs(10))
+                .build()
+                .expect("telegram http client configuration is valid"),
         }
     }
 
@@ -98,7 +103,14 @@ impl TelegramBotClient {
             .map_err(|_| TelegramApprovalError::Api("file download failed".to_owned()))?;
         let bytes = response
             .error_for_status()
-            .map_err(|err| TelegramApprovalError::ApiRejected(err.to_string()))?
+            .map_err(|err| {
+                // Status code only — the reqwest error's Display carries the request
+                // URL, which embeds the bot token (`.../bot<TOKEN>/...`).
+                TelegramApprovalError::ApiRejected(format!(
+                    "file download rejected: HTTP {}",
+                    err.status().map(|status| status.as_u16()).unwrap_or(0)
+                ))
+            })?
             .bytes()
             .await
             .map_err(|_| TelegramApprovalError::Api("file read failed".to_owned()))?;
