@@ -1,4 +1,7 @@
-use crate::{jitux::*, routes_actions::*, routes_approvals::*, routes_extra::*};
+use crate::{
+    jitux::*, routes_actions::*, routes_approvals::*, routes_extra::*, routes_jailgun::*,
+    routes_toolplane::*,
+};
 use axum::{
     extract::{Path, State},
     http::StatusCode,
@@ -20,6 +23,31 @@ pub fn router(state: AppState) -> Router {
         .route("/jitux/sessions/:id/ws", get(jitux_session_ws))
         .route("/jitux/sessions/:id/action", post(jitux_session_action))
         .route("/systems", get(systems))
+        .route("/control-plane", get(control_plane))
+        .route("/capabilities", get(capabilities))
+        .route("/capabilities/refresh", post(refresh_capabilities))
+        .route("/tools/:id/dry-run", post(dry_run_tool))
+        .route("/tools/:id/call", post(call_tool))
+        .route("/tool-calls", get(tool_calls))
+        .route("/ask", post(ask))
+        .route("/ask/code", post(ask_code))
+        .route("/plans", get(list_plans).post(create_plan))
+        .route("/plans/:id/execute", post(execute_plan))
+        .route("/plans/:id/stream", get(stream_plan))
+        .route("/plans/:id/cancel", post(cancel_plan))
+        .route("/memory/query", post(query_memory))
+        .route(
+            "/memory/proposals",
+            get(memory_proposals).post(propose_memory),
+        )
+        .route("/zyal/status", get(zyal_status))
+        .route("/jailgun/status", get(jailgun_status))
+        .route("/jailgun/setup", post(jailgun_setup))
+        .route(
+            "/process-observations",
+            get(process_observations).post(record_process_observation),
+        )
+        .route("/fleet-board", get(fleet_board))
         .route("/microtasks", get(microtasks))
         .route("/microtasks/queue", get(microtask_queue))
         .route("/microtasks/:id/submit", post(submit_microtask))
@@ -100,10 +128,7 @@ pub fn router(state: AppState) -> Router {
 }
 
 async fn health(State(state): State<AppState>) -> Json<Value> {
-    let systems = match blocking_systems(state).await {
-        Ok(systems) => systems,
-        Err(_) => Vec::new(),
-    };
+    let systems = blocking_systems(state).await.unwrap_or_default();
     Json(json!({
         "ok": true,
         "system": "JMCP",
@@ -146,10 +171,7 @@ async fn work_order(
 }
 
 async fn systems(State(state): State<AppState>) -> Json<Value> {
-    let systems = match blocking_systems(state).await {
-        Ok(systems) => systems,
-        Err(_) => Vec::new(),
-    };
+    let systems = blocking_systems(state).await.unwrap_or_default();
     Json(json!(systems))
 }
 

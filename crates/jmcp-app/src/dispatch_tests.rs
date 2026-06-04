@@ -5,7 +5,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use chrono::Duration;
 use jcp_core::{Envelope, LocalSigner, Subject};
-use jmcp_domain::{Evidence, Lease, MicrotaskOverrides, WorkOrder, WorkOrderStatus};
+use jmcp_domain::{
+    AutonomousActionOverrides, Evidence, Lease, MicrotaskOverrides, WorkOrder, WorkOrderStatus,
+};
 use jmcp_store::SqliteStore;
 use serde_json::json;
 
@@ -184,6 +186,70 @@ async fn dispatch_ignores_non_microtask_submitted_work_order() {
 }
 
 #[tokio::test]
+async fn dispatch_completes_bounded_full_auto_zyal_work_order() {
+    let state = AppState::new(SqliteStore::in_memory().unwrap());
+    let work_order = state
+        .submit_autonomous_action(
+            "cache-reduction-validity-check",
+            AutonomousActionOverrides::default(),
+        )
+        .unwrap();
+    let executor = StubExecutor::new(Some("zyal"), Outcome::Evidence);
+
+    let report = state
+        .dispatch_microtasks_once(&executor, Duration::minutes(5))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        report,
+        DispatchReport {
+            completed: 1,
+            failed: 0,
+            skipped: 0
+        }
+    );
+    assert_eq!(
+        state.work_order(work_order.id).unwrap().unwrap().status,
+        WorkOrderStatus::Completed
+    );
+}
+
+#[tokio::test]
+async fn dispatch_ignores_user_submitted_zyal_work_order() {
+    let state = AppState::new(SqliteStore::in_memory().unwrap());
+    let signer = LocalSigner::load_or_create_default().unwrap();
+    let envelope = signer.sign(Envelope::new(
+        Subject::from_str("tenant/zyal/manual").unwrap(),
+        "zyal.run",
+        json!({
+            "manifest": {},
+            "live": false,
+            "execution_boundary": {
+                "workcell": true,
+                "allowed_slices": ["."],
+                "persistence": "pr_export_only",
+                "direct_persistence": false,
+                "pty": "disabled_by_default"
+            }
+        }),
+    ));
+    let work_order = state.submit_envelope(envelope).unwrap();
+    let executor = StubExecutor::new(Some("zyal"), Outcome::Evidence);
+
+    let report = state
+        .dispatch_microtasks_once(&executor, Duration::minutes(5))
+        .await
+        .unwrap();
+
+    assert_eq!(report, DispatchReport::default());
+    assert_eq!(
+        state.work_order(work_order.id).unwrap().unwrap().status,
+        WorkOrderStatus::Submitted
+    );
+}
+
+#[tokio::test]
 async fn dispatch_skips_live_microtask() {
     let state = AppState::new(SqliteStore::in_memory().unwrap());
     let signer = LocalSigner::load_or_create_default().unwrap();
@@ -205,6 +271,65 @@ async fn dispatch_skips_live_microtask() {
         state.work_order(work_order.id).unwrap().unwrap().status,
         WorkOrderStatus::Submitted,
         "live microtasks require the approval path, never auto-dispatch"
+    );
+}
+
+#[tokio::test]
+async fn dispatch_skips_microtask_without_workcell_boundary() {
+    let state = AppState::new(SqliteStore::in_memory().unwrap());
+    let signer = LocalSigner::load_or_create_default().unwrap();
+    let envelope = signer.sign(Envelope::new(
+        Subject::from_str("jmcp/jankurai/legacy").unwrap(),
+        "jankurai.proof",
+        json!({ "metadata": { "microtask": true }, "evidence_oriented": true, "live": false }),
+    ));
+    let work_order = state.submit_envelope(envelope).unwrap();
+    let executor = StubExecutor::new(Some("jankurai"), Outcome::Evidence);
+
+    let report = state
+        .dispatch_microtasks_once(&executor, Duration::minutes(5))
+        .await
+        .unwrap();
+
+    assert_eq!(report, DispatchReport::default());
+    assert_eq!(
+        state.work_order(work_order.id).unwrap().unwrap().status,
+        WorkOrderStatus::Submitted
+    );
+}
+
+#[tokio::test]
+async fn dispatch_skips_microtask_with_direct_persistence_boundary() {
+    let state = AppState::new(SqliteStore::in_memory().unwrap());
+    let signer = LocalSigner::load_or_create_default().unwrap();
+    let envelope = signer.sign(Envelope::new(
+        Subject::from_str("jmcp/jankurai/direct").unwrap(),
+        "jankurai.proof",
+        json!({
+            "metadata": { "microtask": true },
+            "evidence_oriented": true,
+            "live": false,
+            "execution_boundary": {
+                "workcell": true,
+                "allowed_slices": ["."],
+                "persistence": "direct_workspace_write",
+                "direct_persistence": true,
+                "pty": "disabled_by_default"
+            }
+        }),
+    ));
+    let work_order = state.submit_envelope(envelope).unwrap();
+    let executor = StubExecutor::new(Some("jankurai"), Outcome::Evidence);
+
+    let report = state
+        .dispatch_microtasks_once(&executor, Duration::minutes(5))
+        .await
+        .unwrap();
+
+    assert_eq!(report, DispatchReport::default());
+    assert_eq!(
+        state.work_order(work_order.id).unwrap().unwrap().status,
+        WorkOrderStatus::Submitted
     );
 }
 

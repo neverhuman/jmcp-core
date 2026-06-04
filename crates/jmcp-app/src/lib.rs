@@ -10,13 +10,14 @@ mod control_plane_samples;
 mod dispatch;
 mod microtasks;
 mod runtime_health;
+mod toolplane;
 
 use jcp_core::{Envelope, LocalSigner};
 use jmcp_attention::{AttentionPolicy, DefaultAttentionPolicy};
 use jmcp_domain::{
     AdapterHealth, Approval, ApprovalChallenge, AttentionPacket, DomainError, Evidence,
-    HealthLevel, IncidentRecord, Lease, MemoryRecord, ReplayCheckpoint, ServiceCard, SystemStatus,
-    WorkOrder,
+    HealthLevel, IncidentRecord, JailgunRegistration, Lease, MemoryRecord, ReplayCheckpoint,
+    ServiceCard, SystemStatus, WorkOrder,
 };
 use jmcp_store::{SqliteStore, StoreError, StoredEvent};
 use runtime_health::{
@@ -158,7 +159,7 @@ impl AppState {
             .list_adapter_health()?;
         for detected in [
             jeryu_health(),
-            jailgun_health(),
+            self.jailgun_adapter_health(),
             microtask_planner_health(),
             local_gpu_inventory_health(),
             local_model_inventory_health(),
@@ -169,6 +170,44 @@ impl AppState {
             }
         }
         Ok(health)
+    }
+
+    pub fn jailgun_registration(&self) -> AppResult<Option<JailgunRegistration>> {
+        Ok(self
+            .store
+            .lock()
+            .expect("store lock")
+            .jailgun_registration()?)
+    }
+
+    pub fn record_jailgun_registration(&self, registration: &JailgunRegistration) -> AppResult<()> {
+        self.store
+            .lock()
+            .expect("store lock")
+            .record_jailgun_registration(registration)?;
+        Ok(())
+    }
+
+    pub fn jailgun_adapter_health(&self) -> AdapterHealth {
+        match self.jailgun_registration() {
+            Ok(Some(registration)) => AdapterHealth {
+                name: "jailgun".to_owned(),
+                health: if !registration.token_present {
+                    HealthLevel::Blocked
+                } else if registration.mcp_reachable {
+                    HealthLevel::Nominal
+                } else {
+                    HealthLevel::Degraded
+                },
+                endpoint: Some(registration.endpoint.clone()),
+                detail: registration
+                    .last_error
+                    .clone()
+                    .unwrap_or_else(|| "Jailgun registration is persisted".to_owned()),
+                checked_at: registration.last_checked_at,
+            },
+            _ => jailgun_health(),
+        }
     }
 
     pub fn list_effects(&self) -> AppResult<Value> {
@@ -244,7 +283,7 @@ impl AppState {
 
     pub fn systems(&self) -> Vec<SystemStatus> {
         let jeryu = jeryu_health();
-        let jailgun = jailgun_health();
+        let jailgun = self.jailgun_adapter_health();
         let gpu = local_gpu_inventory_health();
         let model = local_model_inventory_health();
         let speech = local_speech_inventory_health();

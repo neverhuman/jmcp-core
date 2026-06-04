@@ -1,4 +1,4 @@
-use super::{local_model_roots, MicrotaskDefinition};
+use super::{catalog::MicrotaskDefinition, local_model_roots};
 
 pub(super) fn default_model_roots(definition: &MicrotaskDefinition) -> Vec<String> {
     if definition.accepts_model_root {

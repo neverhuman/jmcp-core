@@ -7,6 +7,7 @@ mod approvals;
 mod control;
 mod errors;
 mod jitux;
+mod toolplane;
 
 #[cfg(test)]
 mod jitux_tests;
@@ -16,6 +17,7 @@ mod tests;
 pub use control::*;
 pub use errors::*;
 pub use jitux::*;
+pub use toolplane::*;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum WorkOrderStatus {

@@ -2,9 +2,13 @@ use super::*;
 use chrono::{Duration, Utc};
 use jmcp_domain::{
     Approval, ApprovalChallenge, ApprovalChallengeState, ApprovalChannel, AttentionLevel,
-    AttentionPacket, Evidence, IncidentRecord, IncidentSeverity, IncidentState, InventoryCard,
-    InventoryCardKind, Lease, MemoryPromotionState, MemoryRecord, PromotionDecision,
-    PromotionVerdict, VoiceCandidate, VoiceRiskLevel, VoiceSession, VoiceSessionState, WorkOrder,
+    AttentionPacket, CapabilityAuth, CapabilityCard, CapabilityTransport, EscalationRequirement,
+    Evidence, HealthLevel, IncidentRecord, IncidentSeverity, IncidentState, InventoryCard,
+    InventoryCardKind, JailgunAuthSummary, JailgunRegistration, JailgunRunStateSnapshot, Lease,
+    MemoryPromotionState, MemoryRecord, PlanDAG, PlanNode, PlanStatus, PlanStepStatus,
+    PromotionDecision, PromotionVerdict, RiskTier, SideEffectClass, ToolCallMode, ToolCallPlan,
+    ToolCallStatus, ToolObservation, VoiceCandidate, VoiceRiskLevel, VoiceSession,
+    VoiceSessionState, WorkOrder,
 };
 use serde_json::json;
 use uuid::Uuid;
@@ -215,4 +219,144 @@ fn projects_control_plane_records_and_replays() {
     assert_eq!(store.list_inventory_cards().unwrap(), vec![card]);
     assert_eq!(store.list_promotion_decisions().unwrap(), vec![decision]);
     assert_eq!(store.list_incident_records().unwrap(), vec![incident]);
+}
+
+#[test]
+fn projects_toolplane_records_and_replays() {
+    let store = SqliteStore::in_memory().unwrap();
+    let anchor = chrono::DateTime::parse_from_rfc3339("2025-01-01T12:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    let card = CapabilityCard {
+        id: "jeryu.codegraph.query".to_owned(),
+        name: "Jeryu Codegraph Query".to_owned(),
+        owner: "jeryu".to_owned(),
+        provider: "jeryu".to_owned(),
+        description: "Read-only codegraph query".to_owned(),
+        transport: CapabilityTransport::Rest,
+        risk_tier: RiskTier::R0,
+        schema: json!({ "question": "string" }),
+        cost: "local read".to_owned(),
+        latency: "local".to_owned(),
+        health: HealthLevel::Nominal,
+        auth: CapabilityAuth::LocalConfig,
+        side_effects: SideEffectClass::ReadOnly,
+        escalation: EscalationRequirement::for_risk(RiskTier::R0),
+        examples: Vec::new(),
+        source: "unit-test".to_owned(),
+        updated_at: anchor,
+    };
+    let call = ToolCallPlan {
+        id: Uuid::new_v4(),
+        capability_id: card.id.clone(),
+        mode: ToolCallMode::DryRun,
+        input: json!({ "question": "what owns dispatch?" }),
+        risk_tier: RiskTier::R0,
+        requires_approval: false,
+        lease_required: false,
+        replay_safe: true,
+        idempotency_key: Some("test".to_owned()),
+        status: ToolCallStatus::DryRunReady,
+        created_at: anchor,
+    };
+    let observation = ToolObservation {
+        id: Uuid::new_v4(),
+        call_id: call.id,
+        capability_id: card.id.clone(),
+        mode: ToolCallMode::DryRun,
+        status: ToolCallStatus::DryRunReady,
+        output: json!({ "dryRun": true }),
+        evidence: vec![Evidence {
+            kind: "capability.card".to_owned(),
+            uri: "jmcp://capability/jeryu.codegraph.query".to_owned(),
+            captured_at: anchor,
+        }],
+        redacted: true,
+        replay_safe: true,
+        diagnostic_class: None,
+        observed_at: anchor,
+    };
+    let plan = PlanDAG {
+        id: Uuid::new_v4(),
+        title: "Answer code question".to_owned(),
+        objective: "Route to Jeryu".to_owned(),
+        status: PlanStatus::Ready,
+        risk_tier: RiskTier::R0,
+        nodes: vec![PlanNode {
+            id: "ask".to_owned(),
+            title: "Query Jeryu".to_owned(),
+            capability_id: Some(card.id.clone()),
+            risk_tier: RiskTier::R0,
+            status: PlanStepStatus::Ready,
+            requires_approval: false,
+            depends_on: Vec::new(),
+        }],
+        edges: Vec::new(),
+        evidence: Vec::new(),
+        created_at: anchor,
+        updated_at: anchor,
+    };
+
+    store.record_capability_card(&card).unwrap();
+    store.record_tool_call_plan(&call).unwrap();
+    store.record_tool_observation(&observation).unwrap();
+    store.record_plan_dag(&plan).unwrap();
+
+    assert_eq!(store.list_capability_cards().unwrap(), vec![card.clone()]);
+    assert_eq!(
+        store.get_capability_card("jeryu.codegraph.query").unwrap(),
+        Some(card.clone())
+    );
+    assert_eq!(store.list_tool_call_plans().unwrap(), vec![call.clone()]);
+    assert_eq!(
+        store.list_tool_observations().unwrap(),
+        vec![observation.clone()]
+    );
+    assert_eq!(store.list_plan_dags().unwrap(), vec![plan.clone()]);
+
+    let checkpoint = store.rebuild_work_order_projection_from_events().unwrap();
+    assert_eq!(checkpoint.rebuilt_work_orders, 0);
+    assert_eq!(store.list_capability_cards().unwrap(), vec![card]);
+    assert_eq!(store.list_tool_call_plans().unwrap(), vec![call]);
+    assert_eq!(store.list_tool_observations().unwrap(), vec![observation]);
+    assert_eq!(store.list_plan_dags().unwrap(), vec![plan]);
+}
+
+#[test]
+fn persists_jailgun_registration_without_token_material() {
+    let store = SqliteStore::in_memory().unwrap();
+    let anchor = chrono::DateTime::parse_from_rfc3339("2026-06-04T12:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    let registration = JailgunRegistration {
+        id: JailgunRegistration::record_id(),
+        endpoint: "http://127.0.0.1:8787".to_owned(),
+        allowed_url_patterns: vec!["http://127.0.0.1:8787".to_owned()],
+        token_present: true,
+        mcp_reachable: true,
+        auth_summary: JailgunAuthSummary::default(),
+        run_state: JailgunRunStateSnapshot {
+            running: 1,
+            latest_run_id: Some("run-1".to_owned()),
+            degraded_mode: false,
+            summary_source: "mcp".to_owned(),
+        },
+        last_checked_at: anchor,
+        last_error: None,
+        updated_at: anchor,
+    };
+
+    store.record_jailgun_registration(&registration).unwrap();
+
+    assert_eq!(
+        store.jailgun_registration().unwrap(),
+        Some(registration.clone())
+    );
+    let events = store.events_after(0).unwrap();
+    let encoded = serde_json::to_string(&events).unwrap();
+    assert!(encoded.contains("tokenPresent"));
+    assert!(!encoded.contains("super-secret-token"));
+
+    store.rebuild_work_order_projection_from_events().unwrap();
+    assert_eq!(store.jailgun_registration().unwrap(), Some(registration));
 }

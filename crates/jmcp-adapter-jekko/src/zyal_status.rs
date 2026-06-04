@@ -8,6 +8,18 @@ pub struct ZyalPhase {
     #[serde(default)]
     pub phase_id: String,
     pub status: String,
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub output: Option<String>,
+    #[serde(default)]
+    pub failure_reason: Option<String>,
+}
+
+impl ZyalPhase {
+    pub fn output_text(&self) -> Option<&str> {
+        self.output.as_deref().or(self.summary.as_deref())
+    }
 }
 
 /// Parsed `--status` snapshot for a run.
@@ -92,6 +104,7 @@ mod tests {
             serde_json::from_str(real).expect("parse real jekko port-run --status JSON");
         assert_eq!(parsed.run_id, "e2e-1");
         assert_eq!(parsed.total(), 2);
+        assert_eq!(parsed.phases[0].output_text(), Some("scaffold"));
         assert_eq!(parsed.completed(), 2);
         assert_eq!(parsed.percent(), 100);
         assert!(parsed.is_terminal());

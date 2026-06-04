@@ -147,6 +147,68 @@ fn control_plane_records_serialize_in_camel_case() {
 }
 
 #[test]
+fn toolplane_risk_tiers_encode_escalation_rules() {
+    assert!(RiskTier::R0.auto_allowed());
+    assert!(RiskTier::R1.auto_allowed());
+    assert!(!RiskTier::R2.auto_allowed());
+    assert!(RiskTier::R2.requires_lease());
+    assert!(!RiskTier::R2.requires_approval_gate());
+    assert!(RiskTier::R3.requires_approval_gate());
+    assert!(RiskTier::R4.requires_explicit_human_approval());
+
+    let r5 = EscalationRequirement::for_risk(RiskTier::R5);
+    assert!(r5.lease_required);
+    assert!(r5.approval_required);
+    assert!(r5.explicit_human_approval);
+    assert!(r5.rollback_required);
+}
+
+#[test]
+fn toolplane_records_serialize_in_camel_case() {
+    let card = CapabilityCard {
+        id: "jeryu.codegraph.query".to_owned(),
+        name: "Jeryu Codegraph Query".to_owned(),
+        owner: "jeryu".to_owned(),
+        provider: "jeryu".to_owned(),
+        description: "Answer code questions through the Jeryu code graph.".to_owned(),
+        transport: CapabilityTransport::Rest,
+        risk_tier: RiskTier::R0,
+        schema: json!({ "input": "question" }),
+        cost: "local read".to_owned(),
+        latency: "local".to_owned(),
+        health: HealthLevel::Nominal,
+        auth: CapabilityAuth::LocalConfig,
+        side_effects: SideEffectClass::ReadOnly,
+        escalation: EscalationRequirement::for_risk(RiskTier::R0),
+        examples: Vec::new(),
+        source: "unit-test".to_owned(),
+        updated_at: Utc::now(),
+    };
+    let call = ToolCallPlan {
+        id: Uuid::new_v4(),
+        capability_id: card.id.clone(),
+        mode: ToolCallMode::DryRun,
+        input: json!({ "question": "where is dispatch?" }),
+        risk_tier: RiskTier::R0,
+        requires_approval: false,
+        lease_required: false,
+        replay_safe: true,
+        idempotency_key: Some("unit".to_owned()),
+        status: ToolCallStatus::DryRunReady,
+        created_at: Utc::now(),
+    };
+
+    let card_json = serde_json::to_value(card).unwrap();
+    let call_json = serde_json::to_value(call).unwrap();
+
+    assert!(card_json.get("riskTier").is_some());
+    assert!(card_json.get("sideEffects").is_some());
+    assert_eq!(card_json["riskTier"], "r0");
+    assert!(call_json.get("capabilityId").is_some());
+    assert!(call_json.get("idempotencyKey").is_some());
+}
+
+#[test]
 fn domain_error_repair_context_is_agent_readable() {
     let err = DomainError::lease_expired();
     let repair = err.repair_context();

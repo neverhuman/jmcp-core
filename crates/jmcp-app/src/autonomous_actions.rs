@@ -150,6 +150,20 @@ fn action_payload(
         "time_budget_hours": time_budget_hours,
         "per_phase_timeout_secs": per_phase_timeout_secs,
         "poll_timeout_secs": poll_timeout_secs,
+        "execution_boundary": {
+            "workcell": true,
+            "allowed_slices": [
+                action.manifest_path
+            ],
+            "manifest": {
+                "id": action.id,
+                "path": action.manifest_path,
+                "sha256": format!("sha256:{}", hex::encode(Sha256::digest(action.manifest_source.as_bytes())))
+            },
+            "persistence": "pr_export_only",
+            "direct_persistence": false,
+            "pty": "disabled_by_default"
+        },
         "metadata": {
             "submitted_by": SUBMITTED_BY,
             "autonomous_action_id": action.id,

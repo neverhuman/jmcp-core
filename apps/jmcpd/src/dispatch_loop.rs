@@ -15,7 +15,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use chrono::Duration as ChronoDuration;
 use jmcp_adapter_jankurai::JankuraiAdapter;
-use jmcp_adapter_jekko::JekkoAdapter;
+use jmcp_adapter_jekko::{JekkoAdapter, ZyalAdapter};
 use jmcp_adapter_sdk::execute_with_lease;
 use jmcp_app::{AppState, MicrotaskExecutor};
 use jmcp_domain::{Evidence, Lease, MicrotaskOverrides, WorkOrder};
@@ -43,6 +43,7 @@ pub struct DispatcherConfig {
 pub struct RealMicrotaskExecutor {
     jankurai: JankuraiAdapter,
     jekko: JekkoAdapter,
+    zyal: ZyalAdapter,
 }
 
 impl RealMicrotaskExecutor {
@@ -51,6 +52,7 @@ impl RealMicrotaskExecutor {
         Self {
             jankurai: JankuraiAdapter::default(),
             jekko: JekkoAdapter::default(),
+            zyal: ZyalAdapter::default(),
         }
     }
 }
@@ -61,6 +63,7 @@ impl MicrotaskExecutor for RealMicrotaskExecutor {
         match kind {
             "jankurai.proof" | "jankurai.diff-audit" | "jankurai.doctor" => Some("jankurai"),
             "reason" | "jekko.run" | "jekko.task" | "run" | "worker" => Some("jekko"),
+            "zyal.run" => Some("zyal"),
             _ => None,
         }
     }
@@ -74,6 +77,7 @@ impl MicrotaskExecutor for RealMicrotaskExecutor {
         match holder {
             "jankurai" => execute_with_lease(&self.jankurai, work_order, lease, holder).await,
             "jekko" => execute_with_lease(&self.jekko, work_order, lease, holder).await,
+            "zyal" => execute_with_lease(&self.zyal, work_order, lease, holder).await,
             other => anyhow::bail!("no adapter wired for holder {other}"),
         }
     }
@@ -132,8 +136,8 @@ mod tests {
         assert_eq!(executor.holder_for("jankurai.proof"), Some("jankurai"));
         assert_eq!(executor.holder_for("jankurai.diff-audit"), Some("jankurai"));
         assert_eq!(executor.holder_for("reason"), Some("jekko"));
+        assert_eq!(executor.holder_for("zyal.run"), Some("zyal"));
         // Unknown kinds are unroutable, so the dispatcher leaves them Submitted.
-        assert_eq!(executor.holder_for("zyal.run"), None);
         assert_eq!(executor.holder_for("totally.unknown"), None);
     }
 }

@@ -18,6 +18,7 @@ use chrono::Utc;
 use jmcp_adapter_sdk::{fail_closed, Adapter};
 use jmcp_domain::{Evidence, ServiceCard, WorkOrder};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 
 #[path = "zyal_runner.rs"]
 mod runner;
@@ -164,6 +165,11 @@ fn evidence_for(run_id: &str, status: &ZyalRunStatus) -> Vec<Evidence> {
             captured_at: now,
         },
         Evidence {
+            kind: "zyal.submitted".to_owned(),
+            uri: format!("zyal://run/{run_id}/submitted"),
+            captured_at: now,
+        },
+        Evidence {
             kind: "zyal.progress".to_owned(),
             uri: format!("zyal://run/{run_id}/progress/{}", status.percent()),
             captured_at: now,
@@ -180,8 +186,35 @@ fn evidence_for(run_id: &str, status: &ZyalRunStatus) -> Vec<Evidence> {
             uri: format!("zyal://run/{run_id}/phase/{}", phase.phase_id),
             captured_at: now,
         });
+        if let Some(output) = phase.output_text() {
+            evidence.push(Evidence {
+                kind: "zyal.phase.output".to_owned(),
+                uri: format!(
+                    "zyal://run/{run_id}/phase/{}/output/{}",
+                    phase.phase_id,
+                    digest_label(output)
+                ),
+                captured_at: now,
+            });
+        }
+        if let Some(reason) = phase.failure_reason.as_deref() {
+            evidence.push(Evidence {
+                kind: "zyal.phase.failure_reason".to_owned(),
+                uri: format!(
+                    "zyal://run/{run_id}/phase/{}/failure/{}",
+                    phase.phase_id,
+                    digest_label(reason)
+                ),
+                captured_at: now,
+            });
+        }
     }
     evidence
+}
+
+fn digest_label(value: &str) -> String {
+    let digest = Sha256::digest(value.as_bytes());
+    format!("sha256:{}", hex::encode(digest))
 }
 
 #[cfg(test)]

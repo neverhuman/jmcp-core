@@ -6,9 +6,10 @@ mod store_queries;
 mod tests;
 
 use jmcp_domain::{
-    AdapterHealth, Approval, ApprovalChallenge, AttentionPacket, EffectLedgerEntry, Evidence,
-    IncidentRecord, InventoryCard, Lease, MemoryRecord, PromotionDecision, ReplayCheckpoint,
-    VoiceSession, WorkOrder,
+    AdapterHealth, Approval, ApprovalChallenge, AskResponse, AttentionPacket, CapabilityCard,
+    EffectLedgerEntry, EscalationPacket, Evidence, IncidentRecord, InventoryCard,
+    JailgunRegistration, Lease, MemoryProposal, MemoryRecord, PlanDAG, ProcessObservation,
+    PromotionDecision, ReplayCheckpoint, ToolCallPlan, ToolObservation, VoiceSession, WorkOrder,
 };
 use projection::{
     append_event_on, project_adapter_health_on, project_approval_challenge_on, project_approval_on,
@@ -128,6 +129,12 @@ impl SqliteStore {
                 data text not null,
                 updated_at text not null
             );
+            create table if not exists toolplane_records (
+                id text primary key,
+                kind text not null,
+                data text not null,
+                updated_at text not null
+            );
             create table if not exists replay_checkpoints (
                 id text primary key,
                 last_event_id integer not null,
@@ -242,6 +249,84 @@ impl SqliteStore {
 
     pub fn record_incident_record(&self, incident: &IncidentRecord) -> StoreResult<()> {
         self.record_control_plane("incident_record", "incident.recorded", incident)
+    }
+
+    pub fn record_jailgun_registration(
+        &self,
+        registration: &JailgunRegistration,
+    ) -> StoreResult<()> {
+        self.record_control_plane(
+            "jailgun_registration",
+            "jailgun.registration.recorded",
+            registration,
+        )
+    }
+
+    pub fn record_capability_card(&self, card: &CapabilityCard) -> StoreResult<()> {
+        self.record_toolplane(
+            "capability_card",
+            "capability.card.recorded",
+            &card.id,
+            card,
+        )
+    }
+
+    pub fn record_tool_call_plan(&self, plan: &ToolCallPlan) -> StoreResult<()> {
+        self.record_toolplane(
+            "tool_call_plan",
+            "tool.call.planned",
+            &plan.id.to_string(),
+            plan,
+        )
+    }
+
+    pub fn record_tool_observation(&self, observation: &ToolObservation) -> StoreResult<()> {
+        self.record_toolplane(
+            "tool_observation",
+            "tool.observation.recorded",
+            &observation.id.to_string(),
+            observation,
+        )
+    }
+
+    pub fn record_plan_dag(&self, plan: &PlanDAG) -> StoreResult<()> {
+        self.record_toolplane("plan_dag", "plan.dag.recorded", &plan.id.to_string(), plan)
+    }
+
+    pub fn record_ask_response(&self, response: &AskResponse) -> StoreResult<()> {
+        self.record_toolplane(
+            "ask_response",
+            "ask.response.recorded",
+            &response.id.to_string(),
+            response,
+        )
+    }
+
+    pub fn record_escalation_packet(&self, packet: &EscalationPacket) -> StoreResult<()> {
+        self.record_toolplane(
+            "escalation_packet",
+            "escalation.packet.recorded",
+            &packet.id.to_string(),
+            packet,
+        )
+    }
+
+    pub fn record_memory_proposal(&self, proposal: &MemoryProposal) -> StoreResult<()> {
+        self.record_toolplane(
+            "memory_proposal",
+            "memory.proposal.recorded",
+            &proposal.id.to_string(),
+            proposal,
+        )
+    }
+
+    pub fn record_process_observation(&self, observation: &ProcessObservation) -> StoreResult<()> {
+        self.record_toolplane(
+            "process_observation",
+            "process.observation.recorded",
+            &observation.id.to_string(),
+            observation,
+        )
     }
 
     pub fn record_replay_checkpoint(

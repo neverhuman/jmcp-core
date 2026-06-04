@@ -7,9 +7,9 @@
 //! [`JekkoRunOutcome`] shape the fusion-chat path emits so the adapter's
 //! work-order -> evidence mapping is unchanged.
 //!
-//! The wire payload is parsed **permissively** (serde defaults / `Option`) so a
-//! thin or evolving router response still deserializes; missing pieces degrade
-//! to fallbacks rather than a hard parse failure. Failures are fail-closed: an
+//! The wire payload is handled through explicit typed branches: a thin or
+//! malformed router response maps to a deterministic fallback branch, while a
+//! structured response is parsed field-by-field. Failures are fail-closed: an
 //! unreachable router, an error body, or a detached run that never settles
 //! returns an error, never a silent empty result. The bearer token is read from
 //! `JNOCCIO_API_KEY` and is never logged.
@@ -120,6 +120,12 @@ struct WorkerFileChange {
     after_sha256: Option<String>,
 }
 
+#[derive(Debug)]
+enum WorkerPayload {
+    Structured(WorkerStructured),
+    Thin,
+}
+
 /// Drive the router's `worker_run` tool and normalize its result.
 ///
 /// On a `running` status with a `job_id` the run is detached; we poll
@@ -222,17 +228,20 @@ fn job_id_of(structured: &Value) -> Option<String> {
 /// - `success` = `status == "succeeded"`.
 /// - `error` = joined `report.failures` when `status == "failed"`, else `None`.
 pub fn map_worker_outcome(structured: &Value) -> JekkoRunOutcome {
-    // Permissive: a value that does not match the shape degrades to defaults
-    // rather than panicking, keeping the mapping fail-soft on thin payloads.
-    let worker: WorkerStructured = match serde_json::from_value(structured.clone()) {
-        Ok(worker) => worker,
-        Err(_) => WorkerStructured::default(),
-    };
+    match worker_payload(structured) {
+        WorkerPayload::Structured(worker) => map_structured_worker(worker),
+        WorkerPayload::Thin => JekkoRunOutcome {
+            run_ref: "jnoccio-worker".to_owned(),
+            assistant_text: None,
+            artifacts: Vec::new(),
+            success: false,
+            error: None,
+        },
+    }
+}
 
-    let status = match worker.status.as_deref() {
-        Some(status) => status,
-        None => "",
-    };
+fn map_structured_worker(worker: WorkerStructured) -> JekkoRunOutcome {
+    let status = worker.status.as_deref().unwrap_or_default();
     let success = status == "succeeded";
 
     let assistant_text = match non_empty_owned(worker.summary) {
@@ -269,6 +278,61 @@ pub fn map_worker_outcome(structured: &Value) -> JekkoRunOutcome {
         success,
         error,
     }
+}
+
+fn worker_payload(structured: &Value) -> WorkerPayload {
+    match structured.as_object() {
+        Some(object) => WorkerPayload::Structured(WorkerStructured {
+            job_id: string_value(object.get("job_id")),
+            status: string_value(object.get("status")),
+            summary: string_value(object.get("summary")),
+            report: worker_report(object.get("report")),
+            raw_model_summary: string_value(object.get("raw_model_summary")),
+        }),
+        None => WorkerPayload::Thin,
+    }
+}
+
+fn worker_report(value: Option<&serde_json::Value>) -> WorkerReport {
+    let Some(report) = value.and_then(Value::as_object) else {
+        return WorkerReport::default();
+    };
+    WorkerReport {
+        files_read: string_array(report.get("files_read")),
+        files_changed: string_array(report.get("files_changed")),
+        file_changes: report
+            .get("file_changes")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(worker_file_change)
+            .collect(),
+        commands_run: string_array(report.get("commands_run")),
+        failures: string_array(report.get("failures")),
+    }
+}
+
+fn worker_file_change(value: &Value) -> Option<WorkerFileChange> {
+    let change = value.as_object()?;
+    Some(WorkerFileChange {
+        path: string_value(change.get("path")).unwrap_or_default(),
+        before_sha256: string_value(change.get("before_sha256")),
+        after_sha256: string_value(change.get("after_sha256")),
+    })
+}
+
+fn string_array(value: Option<&Value>) -> Vec<String> {
+    value
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(ToOwned::to_owned)
+        .collect()
+}
+
+fn string_value(value: Option<&Value>) -> Option<String> {
+    value.and_then(Value::as_str).map(str::to_owned)
 }
 
 fn run_ref_or_default(job_id: Option<String>) -> String {

@@ -1,14 +1,14 @@
 use crate::projection::{
     project_adapter_health_on, project_approval_challenge_on, project_approval_on,
     project_control_plane_on, project_effect_on, project_evidence_on, project_lease_on,
-    project_work_order_on, ReplayProjection,
+    project_toolplane_on, project_work_order_on, ReplayProjection, ToolplaneProjectionRecord,
 };
 use crate::{SqliteStore, StoreResult};
 use chrono::Utc;
 use jmcp_domain::{
     AdapterHealth, Approval, ApprovalChallenge, AttentionPacket, EffectLedgerEntry, Evidence,
-    IncidentRecord, InventoryCard, Lease, MemoryRecord, PromotionDecision, ReplayCheckpoint,
-    VoiceSession, WorkOrder,
+    IncidentRecord, InventoryCard, JailgunRegistration, Lease, MemoryRecord, PromotionDecision,
+    ReplayCheckpoint, VoiceSession, WorkOrder,
 };
 use rusqlite::types::Type;
 use serde::{Deserialize, Serialize};
@@ -131,7 +131,25 @@ impl SqliteStore {
                     let incident: IncidentRecord = serde_json::from_str(&data)?;
                     projection.incident_records.push(incident);
                 }
-                _ => {}
+                "jailgun.registration.recorded" => {
+                    let registration: JailgunRegistration = serde_json::from_str(&data)?;
+                    projection.jailgun_registrations.push(registration);
+                }
+                event_type => {
+                    if let Some(kind) = toolplane_kind(event_type) {
+                        let data: Value = serde_json::from_str(&data)?;
+                        let id = toolplane_record_id(&data);
+                        let updated_at = toolplane_updated_at(&data);
+                        projection
+                            .toolplane_records
+                            .push(ToolplaneProjectionRecord {
+                                id,
+                                kind: kind.to_owned(),
+                                data,
+                                updated_at,
+                            });
+                    }
+                }
             }
         }
         Ok(projection)
@@ -148,6 +166,7 @@ impl SqliteStore {
         tx.execute("delete from adapter_health", [])?;
         tx.execute("delete from effect_ledger", [])?;
         tx.execute("delete from control_plane_records", [])?;
+        tx.execute("delete from toolplane_records", [])?;
 
         for work_order in projection.work_orders.values() {
             let data = serde_json::to_value(work_order)?;
@@ -237,6 +256,25 @@ impl SqliteStore {
                 &incident.updated_at.to_rfc3339(),
             )?;
         }
+        for registration in &projection.jailgun_registrations {
+            let data = serde_json::to_value(registration)?;
+            project_control_plane_on(
+                &tx,
+                registration.id,
+                "jailgun_registration",
+                &data,
+                &registration.updated_at.to_rfc3339(),
+            )?;
+        }
+        for record in &projection.toolplane_records {
+            project_toolplane_on(
+                &tx,
+                &record.id,
+                &record.kind,
+                &record.data,
+                &record.updated_at,
+            )?;
+        }
         let last_event_id = tx.query_row("select coalesce(max(id), 0) from events", [], |row| {
             row.get(0)
         })?;
@@ -275,4 +313,43 @@ impl SqliteStore {
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .map_err(Into::into)
     }
+}
+
+fn toolplane_kind(event_type: &str) -> Option<&'static str> {
+    match event_type {
+        "capability.card.recorded" => Some("capability_card"),
+        "tool.call.planned" => Some("tool_call_plan"),
+        "tool.observation.recorded" => Some("tool_observation"),
+        "plan.dag.recorded" => Some("plan_dag"),
+        "ask.response.recorded" => Some("ask_response"),
+        "escalation.packet.recorded" => Some("escalation_packet"),
+        "memory.proposal.recorded" => Some("memory_proposal"),
+        "process.observation.recorded" => Some("process_observation"),
+        _ => None,
+    }
+}
+
+fn toolplane_record_id(data: &Value) -> String {
+    data.get("id")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .unwrap_or_else(|| Uuid::new_v4().to_string())
+}
+
+fn toolplane_updated_at(data: &Value) -> String {
+    for key in [
+        "updatedAt",
+        "observedAt",
+        "createdAt",
+        "startedAt",
+        "updated_at",
+        "observed_at",
+        "created_at",
+        "started_at",
+    ] {
+        if let Some(value) = data.get(key).and_then(Value::as_str) {
+            return value.to_owned();
+        }
+    }
+    Utc::now().to_rfc3339()
 }

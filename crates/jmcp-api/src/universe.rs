@@ -116,7 +116,7 @@ pub(crate) fn compose_universe(
     };
     let bootstrap_tui = UniverseBootstrapTui {
         live: bootstrap_live,
-        observed_coverage: observed_coverage,
+        observed_coverage,
         active_repos,
         repo_scores,
         placements,

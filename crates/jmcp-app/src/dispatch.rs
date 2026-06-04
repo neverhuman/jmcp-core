@@ -2,15 +2,16 @@
 //!
 //! Generation (the `microtasks` registry) submits signed, evidence-only work
 //! orders that then sit in [`WorkOrderStatus::Submitted`]. This module is what
-//! finally *runs* them: it selects the microtask work orders that are safe to
-//! auto-execute (R0 — microtask-tagged, evidence-only, non-live), leases each
-//! one, hands it to a [`MicrotaskExecutor`] (the real Jankurai/Jekko adapters
-//! in `jmcpd`, a stub in tests) under a validated lease, and records the
-//! returned Evidence -> `Completed`, or fails closed -> `Failed`.
+//! finally *runs* them: it selects work orders that are safe to auto-execute
+//! (microtask-tagged, evidence-only, non-live work; plus bounded full-auto
+//! `zyal.run` scaffolds), leases each one, hands it to a [`MicrotaskExecutor`]
+//! (the real Jankurai/Jekko/ZYAL adapters in `jmcpd`, a stub in tests) under a
+//! validated lease, and records the returned Evidence -> `Completed`, or fails
+//! closed -> `Failed`.
 //!
-//! It deliberately ignores any work order that is NOT a microtask (e.g. a user
-//! `/submit` parked awaiting Telegram approval, or a `live=true` request) so the
-//! dispatcher can never auto-run something meant for a human gate.
+//! It deliberately ignores user-submitted work, `live=true` requests, and any
+//! payload without the generated workcell boundary so the dispatcher cannot
+//! auto-run something meant for a human gate.
 
 use async_trait::async_trait;
 use chrono::Duration;
@@ -62,10 +63,11 @@ fn is_microtask(work_order: &WorkOrder) -> bool {
         .unwrap_or(false)
 }
 
-/// The R0 auto-dispatch gate: a `Submitted` microtask that is evidence-only and
-/// non-live. Everything else is left for the approval path and never auto-run.
+/// The auto-dispatch gate: a `Submitted` microtask that is evidence-only and
+/// non-live, or a bounded full-auto `zyal.run` scaffold. Everything else is
+/// left for the approval path and never auto-run.
 fn is_auto_dispatchable(work_order: &WorkOrder) -> bool {
-    if work_order.status != WorkOrderStatus::Submitted || !is_microtask(work_order) {
+    if work_order.status != WorkOrderStatus::Submitted {
         return false;
     }
     let payload = &work_order.task.payload;
@@ -77,7 +79,48 @@ fn is_auto_dispatchable(work_order: &WorkOrder) -> bool {
         .get("live")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    evidence_oriented && !live
+    (is_microtask(work_order) && evidence_oriented && !live && has_workcell_boundary(payload))
+        || is_bounded_zyal_run(work_order)
+}
+
+fn is_bounded_zyal_run(work_order: &WorkOrder) -> bool {
+    if work_order.task.kind != "zyal.run" {
+        return false;
+    }
+    let payload = &work_order.task.payload;
+    let full_auto = payload
+        .pointer("/metadata/submitted_by")
+        .and_then(Value::as_str)
+        == Some("jmcp.full_auto");
+    let live = payload
+        .get("live")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    full_auto && !live && has_workcell_boundary(payload)
+}
+
+fn has_workcell_boundary(payload: &Value) -> bool {
+    let Some(boundary) = payload.get("execution_boundary") else {
+        return false;
+    };
+    let workcell = boundary
+        .get("workcell")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let persistence = boundary
+        .get("persistence")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let direct_persistence = boundary
+        .get("direct_persistence")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let has_slice = boundary
+        .get("allowed_slices")
+        .and_then(Value::as_array)
+        .map(|slices| !slices.is_empty())
+        .unwrap_or(false);
+    workcell && persistence == "pr_export_only" && !direct_persistence && has_slice
 }
 
 impl AppState {
@@ -90,7 +133,7 @@ impl AppState {
             .collect())
     }
 
-    /// `Submitted` microtasks that pass the R0 auto-dispatch gate.
+    /// Submitted work orders that pass the bounded auto-dispatch gate.
     pub fn list_auto_dispatchable_microtasks(&self) -> AppResult<Vec<WorkOrder>> {
         Ok(self
             .list_work_orders()?

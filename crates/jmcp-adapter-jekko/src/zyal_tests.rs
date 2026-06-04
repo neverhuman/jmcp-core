@@ -9,6 +9,24 @@ fn phase(id: &str, status: &str) -> ZyalPhase {
     ZyalPhase {
         phase_id: id.to_owned(),
         status: status.to_owned(),
+        summary: None,
+        output: None,
+        failure_reason: None,
+    }
+}
+
+fn phase_with_output(
+    id: &str,
+    status: &str,
+    output: &str,
+    failure_reason: Option<&str>,
+) -> ZyalPhase {
+    ZyalPhase {
+        phase_id: id.to_owned(),
+        status: status.to_owned(),
+        summary: None,
+        output: Some(output.to_owned()),
+        failure_reason: failure_reason.map(ToOwned::to_owned),
     }
 }
 
@@ -163,6 +181,7 @@ async fn execute_emits_run_progress_and_status_evidence() {
     let ev = adapter.execute(&wo).await.expect("execute");
     let kinds: Vec<&str> = ev.iter().map(|e| e.kind.as_str()).collect();
     assert!(kinds.contains(&"zyal.run"));
+    assert!(kinds.contains(&"zyal.submitted"));
     let progress = ev.iter().find(|e| e.kind == "zyal.progress").unwrap();
     assert_eq!(progress.uri, "zyal://run/run-x/progress/100");
     let state = ev.iter().find(|e| e.kind == "zyal.status").unwrap();
@@ -177,6 +196,51 @@ async fn execute_emits_run_progress_and_status_evidence() {
         stub.submitted_run_id.lock().unwrap().as_deref(),
         Some("run-x")
     );
+}
+
+#[tokio::test]
+async fn execute_emits_phase_output_and_failure_reason_evidence() {
+    let terminal = status_of(
+        "run-fail",
+        vec![
+            phase("a", "complete"),
+            phase_with_output(
+                "b",
+                "failed",
+                "phase log line",
+                Some("phase failed because x"),
+            ),
+        ],
+    );
+    let stub = Arc::new(StubRunner::new(vec![terminal]));
+    let adapter = ZyalAdapter::new(stub).with_poll_interval(Duration::from_millis(1));
+    let wo = WorkOrder::submit("t/zyal/e", "zyal.run", manifest_payload("run-fail"));
+
+    let ev = adapter.execute(&wo).await.expect("execute");
+    let output = ev
+        .iter()
+        .find(|e| e.kind == "zyal.phase.output")
+        .expect("phase output evidence");
+    assert_eq!(
+        output.uri,
+        format!(
+            "zyal://run/run-fail/phase/b/output/{}",
+            digest_label("phase log line")
+        )
+    );
+    let reason = ev
+        .iter()
+        .find(|e| e.kind == "zyal.phase.failure_reason")
+        .expect("phase failure reason evidence");
+    assert_eq!(
+        reason.uri,
+        format!(
+            "zyal://run/run-fail/phase/b/failure/{}",
+            digest_label("phase failed because x")
+        )
+    );
+    let state = ev.iter().find(|e| e.kind == "zyal.status").unwrap();
+    assert_eq!(state.uri, "zyal://run/run-fail/status/failed");
 }
 
 #[tokio::test]

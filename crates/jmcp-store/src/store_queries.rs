@@ -1,9 +1,10 @@
 use jmcp_domain::{
-    AdapterHealth, Approval, ApprovalChallenge, AttentionPacket, EffectLedgerEntry, Evidence,
-    IncidentRecord, InventoryCard, Lease, MemoryRecord, PromotionDecision, ReplayCheckpoint,
-    VoiceSession, WorkOrder,
+    AdapterHealth, Approval, ApprovalChallenge, AskResponse, AttentionPacket, CapabilityCard,
+    EffectLedgerEntry, EscalationPacket, Evidence, IncidentRecord, InventoryCard,
+    JailgunRegistration, Lease, MemoryProposal, MemoryRecord, PlanDAG, ProcessObservation,
+    PromotionDecision, ReplayCheckpoint, ToolCallPlan, ToolObservation, VoiceSession, WorkOrder,
 };
-use rusqlite::OptionalExtension;
+use rusqlite::{params, OptionalExtension};
 use uuid::Uuid;
 
 use crate::projection::{append_event_on, project_control_plane_on};
@@ -90,6 +91,56 @@ impl SqliteStore {
         self.list_control_plane("incident_record")
     }
 
+    pub fn jailgun_registration(&self) -> StoreResult<Option<JailgunRegistration>> {
+        self.get_json(
+            "select data from control_plane_records where kind = ?1 and id = ?2",
+            [
+                "jailgun_registration".to_owned(),
+                JailgunRegistration::record_id().to_string(),
+            ],
+        )
+    }
+
+    pub fn list_capability_cards(&self) -> StoreResult<Vec<CapabilityCard>> {
+        self.list_toolplane("capability_card")
+    }
+
+    pub fn get_capability_card(&self, id: &str) -> StoreResult<Option<CapabilityCard>> {
+        self.get_toolplane("capability_card", id)
+    }
+
+    pub fn list_tool_call_plans(&self) -> StoreResult<Vec<ToolCallPlan>> {
+        self.list_toolplane("tool_call_plan")
+    }
+
+    pub fn list_tool_observations(&self) -> StoreResult<Vec<ToolObservation>> {
+        self.list_toolplane("tool_observation")
+    }
+
+    pub fn list_plan_dags(&self) -> StoreResult<Vec<PlanDAG>> {
+        self.list_toolplane("plan_dag")
+    }
+
+    pub fn get_plan_dag(&self, id: Uuid) -> StoreResult<Option<PlanDAG>> {
+        self.get_toolplane("plan_dag", &id.to_string())
+    }
+
+    pub fn list_ask_responses(&self) -> StoreResult<Vec<AskResponse>> {
+        self.list_toolplane("ask_response")
+    }
+
+    pub fn list_escalation_packets(&self) -> StoreResult<Vec<EscalationPacket>> {
+        self.list_toolplane("escalation_packet")
+    }
+
+    pub fn list_memory_proposals(&self) -> StoreResult<Vec<MemoryProposal>> {
+        self.list_toolplane("memory_proposal")
+    }
+
+    pub fn list_process_observations(&self) -> StoreResult<Vec<ProcessObservation>> {
+        self.list_toolplane("process_observation")
+    }
+
     pub fn list_replay_checkpoints(&self) -> StoreResult<Vec<ReplayCheckpoint>> {
         self.list_json("select data from replay_checkpoints order by created_at desc")
     }
@@ -156,6 +207,66 @@ impl SqliteStore {
         tx.commit()?;
         Ok(())
     }
+
+    pub(crate) fn list_toolplane<T>(&self, kind: &str) -> StoreResult<Vec<T>>
+    where
+        T: serde::de::DeserializeOwned,
+    {
+        let mut stmt = self.conn.prepare(
+            "select data from toolplane_records where kind = ?1 order by updated_at desc",
+        )?;
+        let rows = stmt.query_map([kind], |row| row.get::<_, String>(0))?;
+        let mut values = Vec::new();
+        for row in rows {
+            let data = row?;
+            values.push(serde_json::from_str(&data)?);
+        }
+        Ok(values)
+    }
+
+    pub(crate) fn get_toolplane<T>(&self, kind: &str, id: &str) -> StoreResult<Option<T>>
+    where
+        T: serde::de::DeserializeOwned,
+    {
+        let data: Option<String> = self
+            .conn
+            .query_row(
+                "select data from toolplane_records where kind = ?1 and id = ?2",
+                [kind, id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        data.map(|data| serde_json::from_str(&data))
+            .transpose()
+            .map_err(Into::into)
+    }
+
+    pub(crate) fn record_toolplane<T>(
+        &self,
+        kind: &str,
+        event_type: &str,
+        id: &str,
+        record: &T,
+    ) -> StoreResult<()>
+    where
+        T: serde::Serialize,
+    {
+        let data = serde_json::to_value(record)?;
+        let updated_at = record_updated_at(&data)?;
+        let tx = self.conn.unchecked_transaction()?;
+        append_event_on(&tx, aggregate_id(id), event_type, &data)?;
+        tx.execute(
+            "insert into toolplane_records (id, kind, data, updated_at) values (?1, ?2, ?3, ?4)
+             on conflict(id) do update set kind=excluded.kind, data=excluded.data, updated_at=excluded.updated_at",
+            params![id, kind, data.to_string(), updated_at],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+fn aggregate_id(id: &str) -> Uuid {
+    Uuid::parse_str(id).unwrap_or_else(|_| Uuid::nil())
 }
 
 fn record_id(data: &serde_json::Value) -> StoreResult<Uuid> {

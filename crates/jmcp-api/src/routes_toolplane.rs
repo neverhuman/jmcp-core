@@ -1,0 +1,230 @@
+use crate::routes::{bad_request, internal_error};
+use axum::{
+    extract::{Path, State},
+    http::StatusCode,
+    response::sse::{Event, Sse},
+    Json,
+};
+use jmcp_app::AppState;
+use jmcp_domain::{
+    AskKind, AskRequest, MemoryProposal, MemoryQuery, PlanRequest, ProcessObservation,
+    ToolCallRequest,
+};
+use serde_json::{json, Value};
+use std::convert::Infallible;
+use uuid::Uuid;
+
+pub(crate) async fn capabilities(
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let cards = state.list_capabilities().map_err(internal_error)?;
+    Ok(Json(json!(cards)))
+}
+
+pub(crate) async fn refresh_capabilities(
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let cards = state.refresh_capabilities().map_err(internal_error)?;
+    Ok(Json(json!(cards)))
+}
+
+pub(crate) async fn dry_run_tool(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<ToolCallRequest>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let observation = state.dry_run_tool(&id, request).map_err(bad_request)?;
+    Ok(Json(json!(observation)))
+}
+
+pub(crate) async fn call_tool(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<ToolCallRequest>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let observation = state.call_tool(&id, request).map_err(bad_request)?;
+    Ok(Json(json!(observation)))
+}
+
+pub(crate) async fn tool_calls(
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    Ok(Json(state.tool_calls().map_err(internal_error)?))
+}
+
+pub(crate) async fn ask(
+    State(state): State<AppState>,
+    Json(request): Json<AskRequest>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let response = state.ask(request, None).map_err(bad_request)?;
+    Ok(Json(json!(response)))
+}
+
+pub(crate) async fn ask_code(
+    State(state): State<AppState>,
+    Json(request): Json<AskRequest>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let response = state
+        .ask(request, Some(AskKind::Code))
+        .map_err(bad_request)?;
+    Ok(Json(json!(response)))
+}
+
+pub(crate) async fn list_plans(
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let plans = state.list_plans().map_err(internal_error)?;
+    Ok(Json(json!(plans)))
+}
+
+pub(crate) async fn create_plan(
+    State(state): State<AppState>,
+    Json(request): Json<PlanRequest>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let plan = state.create_plan(request).map_err(bad_request)?;
+    Ok(Json(json!(plan)))
+}
+
+pub(crate) async fn execute_plan(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let plan = state.execute_plan(id).map_err(bad_request)?;
+    Ok(Json(json!(plan)))
+}
+
+pub(crate) async fn cancel_plan(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let plan = state.cancel_plan(id).map_err(bad_request)?;
+    Ok(Json(json!(plan)))
+}
+
+pub(crate) async fn stream_plan(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>> {
+    let data = match state
+        .list_plans()
+        .ok()
+        .and_then(|plans| plans.into_iter().find(|plan| plan.id == id))
+        .and_then(|plan| serde_json::to_string(&plan).ok())
+    {
+        Some(data) => data,
+        None => json!({ "error": format!("plan not found: {id}") }).to_string(),
+    };
+    Sse::new(tokio_stream::iter([Ok(Event::default()
+        .event("jmcp.plan")
+        .data(data))]))
+}
+
+pub(crate) async fn query_memory(
+    State(state): State<AppState>,
+    Json(query): Json<MemoryQuery>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let records = state.query_memory(query).map_err(bad_request)?;
+    Ok(Json(json!(records)))
+}
+
+pub(crate) async fn memory_proposals(
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let proposals = state.list_memory_proposals().map_err(internal_error)?;
+    Ok(Json(json!(proposals)))
+}
+
+pub(crate) async fn propose_memory(
+    State(state): State<AppState>,
+    Json(proposal): Json<MemoryProposal>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let proposal = state.propose_memory(proposal).map_err(bad_request)?;
+    Ok(Json(json!(proposal)))
+}
+
+pub(crate) async fn zyal_status(
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    Ok(Json(state.zyal_status().map_err(internal_error)?))
+}
+
+pub(crate) async fn process_observations(
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let observations = state.list_process_observations().map_err(internal_error)?;
+    Ok(Json(json!(observations)))
+}
+
+pub(crate) async fn record_process_observation(
+    State(state): State<AppState>,
+    Json(observation): Json<ProcessObservation>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let observation = state
+        .record_process_observation(&observation)
+        .map_err(internal_error)?;
+    Ok(Json(json!(observation)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jmcp_store::SqliteStore;
+    use serde_json::json;
+
+    fn test_state() -> AppState {
+        AppState::new(SqliteStore::in_memory().unwrap())
+    }
+
+    #[tokio::test]
+    async fn capabilities_route_includes_core_broker_cards() {
+        let Json(value) = capabilities(State(test_state())).await.unwrap();
+        let cards = value.as_array().expect("capabilities array");
+        assert!(cards
+            .iter()
+            .any(|card| card["id"] == "jeryu.codegraph.query"));
+        assert!(cards.iter().any(|card| card["id"] == "zyal.run"));
+        assert!(cards.iter().any(|card| card["id"] == "veox.status"));
+    }
+
+    #[tokio::test]
+    async fn ask_code_route_persists_jeryu_route_observation() {
+        let state = test_state();
+        let Json(value) = ask_code(
+            State(state.clone()),
+            Json(AskRequest {
+                question: "What can you tell me about dispatch in the code?".to_owned(),
+                kind: None,
+                subject: None,
+                context: json!({}),
+            }),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(value["route"]["primary"], "jeryu.codegraph.query");
+        let calls = state.tool_calls().unwrap();
+        assert_eq!(calls["plans"].as_array().unwrap().len(), 1);
+        assert_eq!(calls["observations"].as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn high_risk_tool_call_is_denied_and_escalated() {
+        let state = test_state();
+        let Json(value) = call_tool(
+            State(state.clone()),
+            Path("zyal.run".to_owned()),
+            Json(ToolCallRequest {
+                input: json!({ "manifest": {} }),
+                reason: Some("test".to_owned()),
+                lease_holder: None,
+                idempotency_key: None,
+            }),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(value["status"], "denied");
+        let calls = state.tool_calls().unwrap();
+        assert_eq!(calls["escalations"].as_array().unwrap().len(), 1);
+    }
+}

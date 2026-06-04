@@ -2,7 +2,8 @@ use crate::StoreResult;
 use chrono::Utc;
 use jmcp_domain::{
     AdapterHealth, Approval, ApprovalChallenge, AttentionPacket, EffectLedgerEntry, Evidence,
-    IncidentRecord, InventoryCard, Lease, MemoryRecord, PromotionDecision, VoiceSession, WorkOrder,
+    IncidentRecord, InventoryCard, JailgunRegistration, Lease, MemoryRecord, PromotionDecision,
+    VoiceSession, WorkOrder,
 };
 use rusqlite::{params, Connection};
 use serde_json::Value;
@@ -24,6 +25,15 @@ pub(crate) struct ReplayProjection {
     pub(crate) inventory_cards: Vec<InventoryCard>,
     pub(crate) promotion_decisions: Vec<PromotionDecision>,
     pub(crate) incident_records: Vec<IncidentRecord>,
+    pub(crate) jailgun_registrations: Vec<JailgunRegistration>,
+    pub(crate) toolplane_records: Vec<ToolplaneProjectionRecord>,
+}
+
+pub(crate) struct ToolplaneProjectionRecord {
+    pub(crate) id: String,
+    pub(crate) kind: String,
+    pub(crate) data: Value,
+    pub(crate) updated_at: String,
 }
 
 pub(crate) fn append_event_on(
@@ -188,6 +198,21 @@ pub(crate) fn project_control_plane_on(
         "insert into control_plane_records (id, kind, data, updated_at) values (?1, ?2, ?3, ?4)
          on conflict(id) do update set kind=excluded.kind, data=excluded.data, updated_at=excluded.updated_at",
         params![id.to_string(), kind, data.to_string(), updated_at],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn project_toolplane_on(
+    conn: &Connection,
+    id: &str,
+    kind: &str,
+    data: &Value,
+    updated_at: &str,
+) -> StoreResult<()> {
+    conn.execute(
+        "insert into toolplane_records (id, kind, data, updated_at) values (?1, ?2, ?3, ?4)
+         on conflict(id) do update set kind=excluded.kind, data=excluded.data, updated_at=excluded.updated_at",
+        params![id, kind, data.to_string(), updated_at],
     )?;
     Ok(())
 }

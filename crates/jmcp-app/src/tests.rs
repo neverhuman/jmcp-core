@@ -245,9 +245,8 @@ fn runtime_health_reports_jailgun_config_states() {
     let configured = runtime_health::jailgun_health();
     assert_eq!(configured.health, HealthLevel::Nominal);
 
-    let dropped_addr = listener.local_addr().unwrap();
     drop(listener);
-    let unreachable = format!("http://{dropped_addr}");
+    let unreachable = "http://127.0.0.1:0".to_owned();
     std::env::set_var("JMCP_JAILGUN_URL", &unreachable);
     std::env::set_var("JMCP_JAILGUN_ALLOWED_URLS", &unreachable);
     let unreachable = runtime_health::jailgun_health();
@@ -293,6 +292,18 @@ fn autonomous_action_submission_uses_signed_zyal_work_order_path() {
         "jmcp.full_auto"
     );
     assert_eq!(work_order.task.payload["live"], false);
+    assert_eq!(
+        work_order.task.payload["execution_boundary"]["persistence"],
+        "pr_export_only"
+    );
+    assert_eq!(
+        work_order.task.payload["execution_boundary"]["direct_persistence"],
+        false
+    );
+    assert_eq!(
+        work_order.task.payload["execution_boundary"]["pty"],
+        "disabled_by_default"
+    );
     assert!(state.list_approval_challenges().unwrap().is_empty());
     assert_eq!(state.list_work_orders().unwrap().len(), 1);
 }
@@ -462,6 +473,17 @@ fn microtask_payloads_preserve_evidence_caps_and_resource_intent() {
         assert_eq!(payload["evidence_oriented"], true);
         assert_eq!(payload["allow_network"], false);
         assert_eq!(payload["allow_gpu"], false);
+        assert_eq!(payload["execution_boundary"]["workcell"], true);
+        assert_eq!(
+            payload["execution_boundary"]["persistence"],
+            "pr_export_only"
+        );
+        assert_eq!(payload["execution_boundary"]["direct_persistence"], false);
+        assert_eq!(payload["execution_boundary"]["pty"], "disabled_by_default");
+        assert!(!payload["execution_boundary"]["allowed_slices"]
+            .as_array()
+            .unwrap()
+            .is_empty());
         assert!(payload["max_stages"].as_u64().unwrap() <= 2);
         assert!(payload["timeout_secs"].as_u64().unwrap() <= 900);
         assert!(
@@ -558,6 +580,52 @@ fn voice_sessions_fall_back_to_samples_and_persist_intake() {
 
     let sessions = state.voice_sessions().unwrap();
     assert_eq!(sessions, vec![session]);
+}
+
+#[test]
+fn control_plane_summary_reports_repos_workcells_policy_and_versions() {
+    let state = AppState::new(SqliteStore::in_memory().unwrap());
+    let work_order = state
+        .submit_microtask(
+            "jankurai.changed-path-audit",
+            MicrotaskOverrides {
+                repo: Some("Jankurai".to_owned()),
+                ..MicrotaskOverrides::default()
+            },
+        )
+        .unwrap();
+
+    let summary = state.control_plane_summary().unwrap();
+
+    assert!(summary.event_bus.append_only);
+    assert!(summary.event_watermark > 0);
+    assert!(summary
+        .repos
+        .iter()
+        .any(|repo| repo.name == "Jankurai" && repo.active_workcells == 1));
+    let expected_workcell_id = format!("{}::{}", work_order.subject, work_order.id);
+    let workcell = summary
+        .active_workcells
+        .iter()
+        .find(|workcell| workcell.id == expected_workcell_id)
+        .expect("microtask workcell");
+    assert_eq!(workcell.repo, "Jankurai");
+    assert_eq!(workcell.persistence, "pr_export_only");
+    assert_eq!(workcell.pty, "disabled_by_default");
+    assert_eq!(workcell.allowed_slice, vec!["Jankurai".to_owned()]);
+    assert!(summary.policy.sandbox_required);
+    assert!(!summary.policy.direct_persistence_allowed);
+    assert!(summary.policy.pr_export_required);
+    assert_eq!(summary.versioning.impact, "patch");
+    assert_eq!(summary.streams.len(), 3);
+    assert!(summary
+        .streams
+        .iter()
+        .all(|stream| !stream.interactive_only));
+    assert!(summary
+        .streams
+        .iter()
+        .any(|stream| stream.name == "events" && stream.url == "/events"));
 }
 
 fn clear_jailgun_env() {
