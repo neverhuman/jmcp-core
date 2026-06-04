@@ -83,6 +83,7 @@ mod tests {
                 reason: Some("test".to_owned()),
                 lease_holder: None,
                 idempotency_key: None,
+                approval_work_order_id: None,
             }),
         )
         .await
@@ -103,6 +104,7 @@ mod tests {
                 reason: None,
                 lease_holder: None,
                 idempotency_key: None,
+                approval_work_order_id: None,
             }),
         )
         .await
@@ -122,6 +124,7 @@ mod tests {
                 reason: None,
                 lease_holder: None,
                 idempotency_key: None,
+                approval_work_order_id: None,
             }),
         )
         .await
@@ -140,6 +143,7 @@ mod tests {
                 reason: None,
                 lease_holder: None,
                 idempotency_key: None,
+                approval_work_order_id: None,
             }),
         )
         .await

@@ -8,7 +8,9 @@ use uuid::Uuid;
 use crate::{AppError, AppResult, AppState};
 
 use super::broker;
+use super::redaction::{redact_evidence, redact_value};
 use super::support::{escalation_for, evidence};
+use crate::toolplane_effects::tool_invoke_effect;
 
 #[derive(Clone, Debug)]
 pub(super) struct PlanAssociation {
@@ -59,14 +61,33 @@ impl AppState {
                 return Ok(observation);
             }
         }
-        let denied = mode == ToolCallMode::Invoke && !capability.risk_tier.auto_allowed();
+        let approval_denial = if mode == ToolCallMode::Invoke {
+            self.consume_tool_call_approval(&capability, &request)?
+        } else {
+            None
+        };
+        let denied = mode == ToolCallMode::Invoke
+            && (approval_denial.is_some()
+                || (!capability.risk_tier.auto_allowed()
+                    && !capability.risk_tier.requires_approval_gate()));
         let execution = match (mode, denied) {
             (ToolCallMode::DryRun, _) => broker::BrokerExecution::dry_run(&capability),
-            (ToolCallMode::Invoke, true) => broker::BrokerExecution::denied(&capability),
+            (ToolCallMode::Invoke, true) => approval_denial.map_or_else(
+                || broker::BrokerExecution::denied(&capability),
+                |denial| {
+                    broker::BrokerExecution::denied_for(
+                        &capability,
+                        denial.reason,
+                        denial.diagnostic_class,
+                    )
+                },
+            ),
             (ToolCallMode::Invoke, false) => {
                 self.execute_tool_capability(&capability, request.input.clone())
             }
         };
+        let approval_work_order_id = request.approval_work_order_id;
+        let lease_holder = request.lease_holder.clone();
         let plan = tool_call_plan(
             &capability,
             &request,
@@ -78,6 +99,15 @@ impl AppState {
         let store = self.store.lock().expect("store lock");
         store.record_tool_call_plan(&plan)?;
         store.record_tool_observation(&observation)?;
+        if let Some(effect) = tool_invoke_effect(
+            &capability,
+            &plan,
+            &observation,
+            approval_work_order_id,
+            lease_holder.as_deref(),
+        ) {
+            store.record_effect(&effect)?;
+        }
         if denied {
             store.record_escalation_packet(&escalation_for(
                 capability.risk_tier,
@@ -155,15 +185,14 @@ fn tool_observation(
     request: ToolCallRequest,
     execution: broker::BrokerExecution,
 ) -> ToolObservation {
-    let mut output = execution.output;
-    if let Some(reason) = request.reason {
-        output["requestReason"] = json!(reason);
-    }
+    let (output, output_redacted) = redact_value(execution.output);
+    let (output, reason_redacted) = attach_request_reason(output, request.reason);
     let mut observation_evidence = vec![evidence(
         "capability.card",
         &format!("jmcp://capability/{}", capability.id),
     )];
-    observation_evidence.extend(execution.evidence);
+    let (execution_evidence, evidence_redacted) = redact_evidence(execution.evidence);
+    observation_evidence.extend(execution_evidence);
     ToolObservation {
         id: Uuid::new_v4(),
         call_id: plan.id,
@@ -172,11 +201,35 @@ fn tool_observation(
         status: execution.status,
         output,
         evidence: observation_evidence,
-        redacted: execution.redacted,
+        redacted: execution.redacted || output_redacted || reason_redacted || evidence_redacted,
         replay_safe: plan.replay_safe,
         diagnostic_class: execution.diagnostic_class,
         plan_id: plan.plan_id,
         plan_node_id: plan.plan_node_id.clone(),
         observed_at: Utc::now(),
+    }
+}
+
+fn attach_request_reason(
+    output: serde_json::Value,
+    reason: Option<String>,
+) -> (serde_json::Value, bool) {
+    let Some(reason) = reason else {
+        return (output, false);
+    };
+    let (reason, reason_redacted) = redact_value(json!(reason));
+    match output {
+        serde_json::Value::Object(mut map) => {
+            map.insert("requestReason".to_owned(), reason);
+            (serde_json::Value::Object(map), reason_redacted)
+        }
+        serde_json::Value::Null => (json!({ "requestReason": reason }), reason_redacted),
+        other => (
+            json!({
+                "runtimeOutput": other,
+                "requestReason": reason
+            }),
+            reason_redacted,
+        ),
     }
 }

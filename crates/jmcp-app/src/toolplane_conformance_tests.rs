@@ -125,6 +125,7 @@ fn request(input: serde_json::Value) -> ToolCallRequest {
         reason: Some("conformance proof".to_owned()),
         lease_holder: None,
         idempotency_key: None,
+        approval_work_order_id: None,
     }
 }
 

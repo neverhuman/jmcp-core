@@ -38,17 +38,29 @@ impl BrokerExecution {
     }
 
     pub(super) fn denied(capability: &CapabilityCard) -> Self {
+        Self::denied_for(
+            capability,
+            "capability requires JMCP lease or explicit approval before invocation",
+            "approval_required",
+        )
+    }
+
+    pub(super) fn denied_for(
+        capability: &CapabilityCard,
+        reason: impl Into<String>,
+        diagnostic_class: impl Into<String>,
+    ) -> Self {
         Self {
             status: ToolCallStatus::Denied,
             output: json!({
                 "accepted": false,
-                "reason": "capability requires JMCP lease or explicit approval before invocation",
+                "reason": reason.into(),
                 "riskTier": capability.risk_tier,
                 "escalation": capability.escalation,
             }),
             evidence: vec![evidence("policy.gate", "jmcp://policy/escalation-model")],
             redacted: true,
-            diagnostic_class: Some("approval_required".to_owned()),
+            diagnostic_class: Some(diagnostic_class.into()),
         }
     }
 

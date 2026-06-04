@@ -7,6 +7,8 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::{AppError, AppResult, AppState};
+#[path = "toolplane_approval.rs"]
+mod approval;
 #[path = "toolplane_broker.rs"]
 mod broker;
 #[cfg(test)]
@@ -29,6 +31,8 @@ mod memory;
 mod memory_tests;
 #[path = "toolplane_planner.rs"]
 mod planner;
+#[path = "toolplane_redaction.rs"]
+mod redaction;
 #[path = "toolplane_runtime.rs"]
 mod runtime;
 #[path = "toolplane_stream.rs"]
@@ -68,6 +72,14 @@ impl AppState {
         Ok(cards)
     }
 
+    pub fn record_capability_card(&self, card: CapabilityCard) -> AppResult<CapabilityCard> {
+        self.store
+            .lock()
+            .expect("store lock")
+            .record_capability_card(&card)?;
+        Ok(card)
+    }
+
     pub fn tool_calls(&self) -> AppResult<Value> {
         let store = self.store.lock().expect("store lock");
         Ok(json!({
@@ -94,6 +106,7 @@ impl AppState {
                 reason: Some("ask route proof".to_owned()),
                 lease_holder: None,
                 idempotency_key: None,
+                approval_work_order_id: None,
             },
         )?;
         let evidence = vec![evidence(
@@ -164,6 +177,14 @@ impl AppState {
             .lock()
             .expect("store lock")
             .list_process_observations()?)
+    }
+
+    pub fn list_ask_responses(&self) -> AppResult<Vec<AskResponse>> {
+        Ok(self
+            .store
+            .lock()
+            .expect("store lock")
+            .list_ask_responses()?)
     }
 
     pub fn record_process_observation(

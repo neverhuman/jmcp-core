@@ -14,7 +14,7 @@
 //! auto-run something meant for a human gate.
 
 use async_trait::async_trait;
-use chrono::Duration;
+use chrono::{Duration, Utc};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -78,6 +78,38 @@ impl AppState {
             .collect())
     }
 
+    pub fn reclaim_expired_leased_microtasks(&self) -> AppResult<usize> {
+        let now = Utc::now();
+        let store = self.store.lock().expect("store lock");
+        let leases = store.list_leases()?;
+        let mut reclaimed = 0;
+        for mut work_order in store
+            .list_work_orders()?
+            .into_iter()
+            .filter(is_reclaimable_auto_microtask)
+        {
+            let mut work_order_leases = leases
+                .iter()
+                .filter(|lease| lease.work_order_id == work_order.id)
+                .collect::<Vec<_>>();
+            if work_order_leases.is_empty()
+                || work_order_leases
+                    .iter()
+                    .any(|lease| lease.expires_at >= now)
+            {
+                continue;
+            }
+            work_order_leases.sort_by_key(|lease| lease.expires_at);
+            let lease = work_order_leases
+                .last()
+                .expect("non-empty leases after guard");
+            work_order.requeue_after_expired_lease(lease, now)?;
+            store.append_work_order("microtask.requeued", &work_order)?;
+            reclaimed += 1;
+        }
+        Ok(reclaimed)
+    }
+
     /// Lease a `Submitted` work order to `holder` and persist the transition.
     pub fn claim_work_order(
         &self,
@@ -129,6 +161,7 @@ impl AppState {
         executor: &dyn MicrotaskExecutor,
         ttl: Duration,
     ) -> AppResult<DispatchReport> {
+        self.reclaim_expired_leased_microtasks()?;
         let mut report = DispatchReport::default();
         for work_order in self.list_auto_dispatchable_microtasks()? {
             let Some(holder) = executor.holder_for(&work_order.task.kind) else {
@@ -193,4 +226,13 @@ impl AppState {
             open && id_match && repo_match
         }))
     }
+}
+
+fn is_reclaimable_auto_microtask(work_order: &WorkOrder) -> bool {
+    if work_order.status != WorkOrderStatus::Leased {
+        return false;
+    }
+    let mut submitted = work_order.clone();
+    submitted.status = WorkOrderStatus::Submitted;
+    is_auto_dispatchable(&submitted)
 }

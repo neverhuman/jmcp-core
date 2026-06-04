@@ -32,6 +32,7 @@ pub struct ToolCallRequest {
     pub reason: Option<String>,
     pub lease_holder: Option<String>,
     pub idempotency_key: Option<String>,
+    pub approval_work_order_id: Option<Uuid>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

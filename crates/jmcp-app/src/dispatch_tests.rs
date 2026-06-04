@@ -128,6 +128,12 @@ fn assert_bounded_zyal_policy_allow(state: &AppState, work_order_id: Uuid) {
         .as_str()
         .unwrap()
         .contains("jmcp.full_auto"));
+
+    let effects = state.list_effects().unwrap();
+    let effects = effects.as_array().expect("effects array");
+    assert_eq!(effects.len(), 1);
+    assert_eq!(effects[0]["work_order_id"], work_order_id);
+    assert_eq!(effects[0]["effect_kind"], "zyal.policy.allow");
 }
 
 #[tokio::test]
@@ -157,6 +163,50 @@ async fn dispatch_completes_microtask_and_attaches_evidence() {
     assert_eq!(stored.status, WorkOrderStatus::Completed);
     assert_eq!(stored.evidence.len(), 1);
     assert_eq!(stored.evidence[0].kind, "stub.digest");
+}
+
+#[tokio::test]
+async fn dispatch_reclaims_expired_leased_microtask_after_crash() {
+    let (state, work_order) = microtask_state("jankurai.repo-refresh-audit");
+    state
+        .claim_work_order(work_order.id, "jankurai", Duration::seconds(-1))
+        .unwrap();
+    assert_eq!(
+        state.work_order(work_order.id).unwrap().unwrap().status,
+        WorkOrderStatus::Leased
+    );
+    let executor = StubExecutor::new(Some("jankurai"), Outcome::Evidence);
+
+    let report = state
+        .dispatch_microtasks_once(&executor, Duration::minutes(5))
+        .await
+        .unwrap();
+
+    assert_eq!(report.completed, 1);
+    assert_eq!(
+        state.work_order(work_order.id).unwrap().unwrap().status,
+        WorkOrderStatus::Completed
+    );
+}
+
+#[tokio::test]
+async fn dispatch_does_not_reclaim_unexpired_leased_microtask() {
+    let (state, work_order) = microtask_state("jankurai.repo-refresh-audit");
+    state
+        .claim_work_order(work_order.id, "jankurai", Duration::minutes(5))
+        .unwrap();
+    let executor = StubExecutor::new(Some("jankurai"), Outcome::Evidence);
+
+    let report = state
+        .dispatch_microtasks_once(&executor, Duration::minutes(5))
+        .await
+        .unwrap();
+
+    assert_eq!(report, DispatchReport::default());
+    assert_eq!(
+        state.work_order(work_order.id).unwrap().unwrap().status,
+        WorkOrderStatus::Leased
+    );
 }
 
 #[tokio::test]

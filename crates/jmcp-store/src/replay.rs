@@ -11,6 +11,7 @@ pub struct StoredEvent {
     pub aggregate_id: Uuid,
     pub event_type: String,
     pub data: Value,
+    pub created_at: String,
 }
 
 impl SqliteStore {
@@ -38,7 +39,7 @@ impl SqliteStore {
 
     pub fn events_after(&self, after: i64) -> StoreResult<Vec<StoredEvent>> {
         let mut stmt = self.conn.prepare(
-            "select id, aggregate_id, event_type, data from events where id > ?1 order by id asc",
+            "select id, aggregate_id, event_type, data, created_at from events where id > ?1 order by id asc",
         )?;
         let rows = stmt.query_map([after], |row| {
             let aggregate_id: String = row.get(1)?;
@@ -54,6 +55,7 @@ impl SqliteStore {
                 aggregate_id,
                 event_type: row.get(2)?,
                 data,
+                created_at: row.get(4)?,
             })
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()

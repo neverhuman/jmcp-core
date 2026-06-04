@@ -141,6 +141,7 @@ fn memory_query_invoke_returns_real_records_and_persists_observation() {
                 reason: Some("unit proof".to_owned()),
                 lease_holder: None,
                 idempotency_key: None,
+                approval_work_order_id: None,
             },
         )
         .unwrap();
@@ -171,6 +172,7 @@ fn unwired_read_only_runtime_records_failed_observation() {
                 reason: None,
                 lease_holder: None,
                 idempotency_key: None,
+                approval_work_order_id: None,
             },
         )
         .unwrap();
@@ -202,6 +204,7 @@ fn high_risk_capability_is_denied_before_provider_execution() {
                 reason: Some("must be gated".to_owned()),
                 lease_holder: None,
                 idempotency_key: None,
+                approval_work_order_id: None,
             },
         )
         .unwrap();
@@ -258,6 +261,7 @@ fn mcp_capability_invoke_maps_runtime_outcome_into_success_observation() {
                 reason: Some("snapshot proof".to_owned()),
                 lease_holder: None,
                 idempotency_key: None,
+                approval_work_order_id: None,
             },
         )
         .unwrap();
@@ -300,6 +304,7 @@ fn invoke_with_repeated_idempotency_key_reuses_prior_observation() {
                 reason: Some("first".to_owned()),
                 lease_holder: None,
                 idempotency_key: Some("snapshot-once".to_owned()),
+                approval_work_order_id: None,
             },
         )
         .unwrap();
@@ -311,6 +316,7 @@ fn invoke_with_repeated_idempotency_key_reuses_prior_observation() {
                 reason: Some("repeat".to_owned()),
                 lease_holder: None,
                 idempotency_key: Some("snapshot-once".to_owned()),
+                approval_work_order_id: None,
             },
         )
         .unwrap();
@@ -338,6 +344,7 @@ fn unreachable_mcp_runtime_records_failed_observation_not_synthetic_success() {
                 reason: None,
                 lease_holder: None,
                 idempotency_key: None,
+                approval_work_order_id: None,
             },
         )
         .unwrap();
@@ -381,6 +388,7 @@ fn high_risk_mcp_capability_is_denied_before_runtime_is_reached() {
                 reason: Some("must be gated before exec".to_owned()),
                 lease_holder: None,
                 idempotency_key: None,
+                approval_work_order_id: None,
             },
         )
         .unwrap();

@@ -27,6 +27,7 @@ pub fn router(state: AppState) -> Router {
         .route("/capabilities", get(capabilities))
         .route("/capabilities/refresh", post(refresh_capabilities))
         .route("/tools/:id/dry-run", post(dry_run_tool))
+        .route("/tools/:id/approval-request", post(request_tool_approval))
         .route("/tools/:id/call", post(call_tool))
         .route("/tool-calls", get(tool_calls))
         .route("/ask", post(ask))

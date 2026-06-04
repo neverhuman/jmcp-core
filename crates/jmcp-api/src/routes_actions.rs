@@ -80,8 +80,9 @@ pub(crate) async fn run_zyal_manifest(
     Path(id): Path<String>,
     Json(overrides): Json<AutonomousActionOverrides>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    let work_order = state
-        .run_zyal_manifest(&id, overrides)
+    let work_order = tokio::task::spawn_blocking(move || state.run_zyal_manifest(&id, overrides))
+        .await
+        .map_err(internal_error)?
         .map_err(bad_request)?;
     Ok(Json(json!(work_order)))
 }

@@ -8,6 +8,8 @@ use uuid::Uuid;
 
 use crate::{AppResult, AppState};
 
+use crate::toolplane_effects::bounded_zyal_policy_effect;
+
 impl AppState {
     pub(super) fn record_bounded_zyal_policy_allow(
         &self,
@@ -83,6 +85,11 @@ impl AppState {
                 observed_at: Utc::now(),
             })?;
         }
+        store.record_effect(&bounded_zyal_policy_effect(
+            work_order,
+            &capability_id,
+            &policy_uri,
+        ))?;
         let escalation_exists = store.list_escalation_packets()?.into_iter().any(|packet| {
             packet
                 .evidence

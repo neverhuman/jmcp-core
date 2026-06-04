@@ -57,6 +57,7 @@ impl AppState {
                 reason: Some(format!("plan ZYAL manifest {}", action.id)),
                 lease_holder: None,
                 idempotency_key: Some(format!("zyal-manifest-plan-{}", action.id)),
+                approval_work_order_id: None,
             },
         )
     }

@@ -27,7 +27,10 @@ pub(crate) async fn dry_run_tool(
     Path(id): Path<String>,
     Json(request): Json<ToolCallRequest>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    let observation = state.dry_run_tool(&id, request).map_err(bad_request)?;
+    let observation = tokio::task::spawn_blocking(move || state.dry_run_tool(&id, request))
+        .await
+        .map_err(internal_error)?
+        .map_err(bad_request)?;
     Ok(Json(json!(observation)))
 }
 
@@ -36,8 +39,24 @@ pub(crate) async fn call_tool(
     Path(id): Path<String>,
     Json(request): Json<ToolCallRequest>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    let observation = state.call_tool(&id, request).map_err(bad_request)?;
+    let observation = tokio::task::spawn_blocking(move || state.call_tool(&id, request))
+        .await
+        .map_err(internal_error)?
+        .map_err(bad_request)?;
     Ok(Json(json!(observation)))
+}
+
+pub(crate) async fn request_tool_approval(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<ToolCallRequest>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let work_order =
+        tokio::task::spawn_blocking(move || state.create_tool_call_approval_request(&id, request))
+            .await
+            .map_err(internal_error)?
+            .map_err(bad_request)?;
+    Ok(Json(json!(work_order)))
 }
 
 pub(crate) async fn tool_calls(

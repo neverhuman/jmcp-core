@@ -243,6 +243,29 @@ paths:
         '400':
           $ref: '#/components/responses/PlainError'
 
+  /tools/{id}/approval-request:
+    post:
+      tags: [tools]
+      operationId: requestToolApproval
+      summary: Create an approval work order bound to a tool capability and input hash.
+      parameters:
+        - $ref: '#/components/parameters/ToolId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ToolCallRequest'
+      responses:
+        '200':
+          description: Approval work order for a later governed tool invocation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkOrder'
+        '400':
+          $ref: '#/components/responses/PlainError'
+
   /tool-calls:
     get:
       tags: [tools]
@@ -1932,6 +1955,8 @@ components:
           oneOf: [{ type: string }, { type: 'null' }]
         idempotencyKey:
           oneOf: [{ type: string }, { type: 'null' }]
+        approvalWorkOrderId:
+          oneOf: [{ type: string, format: uuid }, { type: 'null' }]
     ToolCallPlan:
       type: object
       required: [id, capabilityId, mode, input, riskTier, requiresApproval, leaseRequired, replaySafe, status, createdAt]

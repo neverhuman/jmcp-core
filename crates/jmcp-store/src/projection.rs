@@ -43,8 +43,13 @@ pub(crate) fn append_event_on(
     data: &Value,
 ) -> StoreResult<()> {
     conn.execute(
-        "insert into events (aggregate_id, event_type, data) values (?1, ?2, ?3)",
-        params![aggregate_id.to_string(), event_type, data.to_string()],
+        "insert into events (aggregate_id, event_type, data, created_at) values (?1, ?2, ?3, ?4)",
+        params![
+            aggregate_id.to_string(),
+            event_type,
+            data.to_string(),
+            Utc::now().to_rfc3339(),
+        ],
     )?;
     Ok(())
 }
@@ -77,7 +82,7 @@ pub(crate) fn project_lease_on(conn: &Connection, lease: &Lease, data: &Value) -
             lease.holder,
             lease.expires_at.to_rfc3339(),
             data.to_string(),
-            Utc::now().to_rfc3339(),
+            projection_updated_at(data, &lease.expires_at.to_rfc3339()),
         ],
     )?;
     Ok(())
@@ -97,10 +102,26 @@ pub(crate) fn project_approval_on(
             approval.expires_at.to_rfc3339(),
             approval.decision.map(|decision| format!("{decision:?}")),
             data.to_string(),
-            Utc::now().to_rfc3339(),
+            projection_updated_at(data, &approval.expires_at.to_rfc3339()),
         ],
     )?;
     Ok(())
+}
+
+fn projection_updated_at(data: &Value, persisted_time: &str) -> String {
+    for key in [
+        "updatedAt",
+        "observedAt",
+        "createdAt",
+        "updated_at",
+        "observed_at",
+        "created_at",
+    ] {
+        if let Some(value) = data.get(key).and_then(Value::as_str) {
+            return value.to_owned();
+        }
+    }
+    persisted_time.to_owned()
 }
 
 pub(crate) fn project_approval_challenge_on(

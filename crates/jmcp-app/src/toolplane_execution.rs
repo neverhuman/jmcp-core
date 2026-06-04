@@ -73,6 +73,7 @@ impl AppState {
                             )),
                             lease_holder: None,
                             idempotency_key: Some(format!("{}:{}", plan.id, plan.nodes[index].id)),
+                            approval_work_order_id: None,
                         },
                         ToolCallMode::Invoke,
                         Some(PlanAssociation {

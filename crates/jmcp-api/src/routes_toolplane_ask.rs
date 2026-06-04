@@ -48,7 +48,10 @@ pub(crate) async fn execute_plan(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    let plan = state.execute_plan(id).map_err(bad_request)?;
+    let plan = tokio::task::spawn_blocking(move || state.execute_plan(id))
+        .await
+        .map_err(internal_error)?
+        .map_err(bad_request)?;
     Ok(Json(json!(plan)))
 }
 

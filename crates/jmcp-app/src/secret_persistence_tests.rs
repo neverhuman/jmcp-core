@@ -109,6 +109,7 @@ fn snapshot_request() -> ToolCallRequest {
         reason: Some("secret-property proof".to_owned()),
         lease_holder: None,
         idempotency_key: None,
+        approval_work_order_id: None,
     }
 }
 
@@ -188,7 +189,6 @@ fn runtime_call_arguments_never_carry_a_bearer() {
 }
 
 #[test]
-#[ignore = "un-ignore after runtime output is scrubbed before persistence"]
 fn reflected_bearer_must_not_land_in_any_persisted_record() {
     let runtime = CannedRuntime::new(secret_echoing_outcome());
     let state = test_state().with_runtime(runtime.clone());

@@ -307,6 +307,7 @@ fn memory_query_invoke_without_query_terms_fails_invalid_input_without_search() 
                 reason: Some("missing query terms".to_owned()),
                 lease_holder: None,
                 idempotency_key: None,
+                approval_work_order_id: None,
             },
         )
         .unwrap();

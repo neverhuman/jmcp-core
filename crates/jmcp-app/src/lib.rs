@@ -17,6 +17,7 @@ mod runtime_health;
 mod state_records;
 mod state_runtime;
 mod toolplane;
+mod toolplane_effects;
 mod zyal_manifests;
 
 use jmcp_attention::{AttentionPolicy, DefaultAttentionPolicy};

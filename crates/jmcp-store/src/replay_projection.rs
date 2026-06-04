@@ -1,6 +1,5 @@
 use crate::projection::{ReplayProjection, ToolplaneProjectionRecord};
 use crate::{SqliteStore, StoreResult};
-use chrono::Utc;
 use jmcp_domain::{
     AdapterHealth, Approval, ApprovalChallenge, AttentionPacket, EffectLedgerEntry, Evidence,
     IncidentRecord, InventoryCard, JailgunRegistration, Lease, MemoryRecord, PromotionDecision,
@@ -11,22 +10,31 @@ use uuid::Uuid;
 
 impl SqliteStore {
     pub(crate) fn replay_projection(&self) -> StoreResult<ReplayProjection> {
-        let mut stmt = self
-            .conn
-            .prepare("select aggregate_id, event_type, data from events order by id asc")?;
+        let mut stmt = self.conn.prepare(
+            "select id, aggregate_id, event_type, data, created_at from events order by id asc",
+        )?;
         let rows = stmt.query_map([], |row| {
             Ok((
-                row.get::<_, String>(0)?,
+                row.get::<_, i64>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
             ))
         })?;
 
         let mut projection = ReplayProjection::default();
         for row in rows {
-            let (aggregate_id, event_type, data) = row?;
+            let (event_id, aggregate_id, event_type, data, event_created_at) = row?;
             let aggregate_id = Uuid::parse_str(&aggregate_id)?;
-            apply_event(&mut projection, aggregate_id, &event_type, &data)?;
+            apply_event(
+                &mut projection,
+                event_id,
+                aggregate_id,
+                &event_type,
+                &data,
+                &event_created_at,
+            )?;
         }
         Ok(projection)
     }
@@ -34,9 +42,11 @@ impl SqliteStore {
 
 fn apply_event(
     projection: &mut ReplayProjection,
+    event_id: i64,
     aggregate_id: Uuid,
     event_type: &str,
     data: &str,
+    event_created_at: &str,
 ) -> StoreResult<()> {
     match event_type {
         event if is_work_order_snapshot_event(event) => {
@@ -84,7 +94,14 @@ fn apply_event(
         "jailgun.registration.recorded" => projection
             .jailgun_registrations
             .push(serde_json::from_str::<JailgunRegistration>(data)?),
-        event_type => apply_toolplane_event(projection, event_type, data)?,
+        event_type => apply_toolplane_event(
+            projection,
+            aggregate_id,
+            event_id,
+            event_type,
+            data,
+            event_created_at,
+        )?,
     }
     Ok(())
 }
@@ -115,8 +132,11 @@ fn work_order_id(aggregate_id: Uuid) -> Option<Uuid> {
 
 fn apply_toolplane_event(
     projection: &mut ReplayProjection,
+    aggregate_id: Uuid,
+    event_id: i64,
     event_type: &str,
     data: &str,
+    event_created_at: &str,
 ) -> StoreResult<()> {
     let Some(kind) = toolplane_kind(event_type) else {
         return Ok(());
@@ -125,9 +145,9 @@ fn apply_toolplane_event(
     projection
         .toolplane_records
         .push(ToolplaneProjectionRecord {
-            id: toolplane_record_id(&data),
+            id: toolplane_record_id(&data, aggregate_id, event_id),
             kind: kind.to_owned(),
-            updated_at: toolplane_updated_at(&data),
+            updated_at: toolplane_updated_at(&data).unwrap_or_else(|| event_created_at.to_owned()),
             data,
         });
     Ok(())
@@ -158,14 +178,15 @@ fn toolplane_kind(event_type: &str) -> Option<&'static str> {
     }
 }
 
-fn toolplane_record_id(data: &Value) -> String {
+fn toolplane_record_id(data: &Value, aggregate_id: Uuid, event_id: i64) -> String {
     match data.get("id").and_then(Value::as_str) {
         Some(id) => id.to_owned(),
-        None => Uuid::new_v4().to_string(),
+        None if aggregate_id != Uuid::nil() => aggregate_id.to_string(),
+        None => format!("event:{event_id}"),
     }
 }
 
-fn toolplane_updated_at(data: &Value) -> String {
+fn toolplane_updated_at(data: &Value) -> Option<String> {
     for key in [
         "updatedAt",
         "observedAt",
@@ -177,8 +198,8 @@ fn toolplane_updated_at(data: &Value) -> String {
         "started_at",
     ] {
         if let Some(value) = data.get(key).and_then(Value::as_str) {
-            return value.to_owned();
+            return Some(value.to_owned());
         }
     }
-    Utc::now().to_rfc3339()
+    None
 }
