@@ -445,3 +445,408 @@ async fn decode_error_on_garbage_body_is_typed() {
         .expect_err("garbage body must be a decode error");
     assert!(matches!(err, BrokerError::Decode { .. }));
 }
+
+#[tokio::test]
+async fn tools_call_envelope_without_result_or_error_fails_closed() {
+    // A 200-OK tools/call envelope that carries neither `result` nor `error`
+    // must fail closed as a decode error, never an empty-success outcome.
+    let body = json!({ "jsonrpc": "2.0", "id": 3 });
+    let transport = CannedTransport::new(vec![ok_json(body)]);
+    let runtime = McpRuntime::new(sessionless_endpoint(), transport.clone());
+
+    let err = runtime
+        .invoke(McpCall::new("jeryu.get_system_snapshot", json!({})))
+        .await
+        .expect_err("a result-less tools/call envelope must fail closed");
+    match err {
+        BrokerError::Decode { endpoint, detail } => {
+            assert_eq!(endpoint, "jnoccio-router");
+            assert!(
+                detail.contains("jeryu.get_system_snapshot"),
+                "decode detail must name the tool, got {detail:?}"
+            );
+        }
+        other => panic!("expected Decode error, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn tools_list_envelope_without_result_or_error_fails_closed() {
+    // A 200-OK tools/list envelope with neither `result` nor `error` must fail
+    // closed as a decode error, never an empty tool catalog.
+    let body = json!({ "jsonrpc": "2.0", "id": 2 });
+    let transport = CannedTransport::new(vec![ok_json(body)]);
+    let runtime = McpRuntime::new(sessionless_endpoint(), transport.clone());
+
+    let err = runtime
+        .discover()
+        .await
+        .expect_err("a result-less tools/list envelope must fail closed");
+    match err {
+        BrokerError::Decode { endpoint, detail } => {
+            assert_eq!(endpoint, "jnoccio-router");
+            assert!(
+                detail.contains("tools/list"),
+                "decode detail must name tools/list, got {detail:?}"
+            );
+        }
+        other => panic!("expected Decode error, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn empty_session_id_header_fails_closed() {
+    // An initialize that returns 200 with a present-but-empty `mcp-session-id`
+    // header must fail closed exactly like an absent header.
+    let mut headers = BTreeMap::new();
+    headers.insert("mcp-session-id".to_owned(), String::new());
+    let bad_init = TransportResponse {
+        status: 200,
+        headers,
+        body: json!({ "jsonrpc": "2.0", "id": 1, "result": {} }).to_string(),
+    };
+    let transport = CannedTransport::new(vec![bad_init]);
+    let runtime = McpRuntime::new(session_endpoint(), transport.clone());
+
+    let err = runtime
+        .discover()
+        .await
+        .expect_err("an empty session id header must be an error");
+    match err {
+        BrokerError::MissingSessionId { endpoint } => assert_eq!(endpoint, "jeryu-forge"),
+        other => panic!("expected MissingSessionId, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn non_success_initialize_status_fails_before_tools_list() {
+    // A non-2xx status on the session-dialect initialize POST must surface as an
+    // HttpStatus error before any tools/list is ever attempted.
+    let bad_init = TransportResponse {
+        status: 503,
+        headers: BTreeMap::new(),
+        body: "initialize unavailable".to_owned(),
+    };
+    let transport = CannedTransport::new(vec![bad_init]);
+    let runtime = McpRuntime::new(session_endpoint(), transport.clone());
+
+    let err = runtime
+        .discover()
+        .await
+        .expect_err("a failed initialize must surface before tools/list");
+    match err {
+        BrokerError::HttpStatus {
+            endpoint,
+            status,
+            body,
+        } => {
+            assert_eq!(endpoint, "jeryu-forge");
+            assert_eq!(status, 503);
+            assert_eq!(body, "initialize unavailable");
+        }
+        other => panic!("expected HttpStatus error, got {other:?}"),
+    }
+    // Only the initialize POST was sent; tools/list never ran.
+    assert_eq!(transport.request_count(), 1);
+}
+
+#[tokio::test]
+async fn session_dialect_missing_bearer_env_fails_before_initialize() {
+    // On the session dialect, an unset configured bearer var must fail closed at
+    // bearer resolution before the initialize handshake, sending nothing.
+    let endpoint = McpEndpoint {
+        name: "jeryu-secured".to_owned(),
+        url: "http://127.0.0.1:18877/".to_owned(),
+        requires_session: true,
+        protocol_version: "2025-11-25".to_owned(),
+        bearer_env: Some("JMCP_BROKER_TEST_UNSET_SESSION_TOKEN_VAR".to_owned()),
+    };
+    let transport = CannedTransport::new(vec![]);
+    let runtime = McpRuntime::new(endpoint, transport.clone());
+
+    let err = runtime
+        .discover()
+        .await
+        .expect_err("an unset configured bearer var must fail closed");
+    match err {
+        BrokerError::MissingBearerToken(var) => {
+            assert_eq!(var, "JMCP_BROKER_TEST_UNSET_SESSION_TOKEN_VAR");
+        }
+        other => panic!("expected MissingBearerToken, got {other:?}"),
+    }
+    // The initialize handshake never ran: resolution failed before transport use.
+    assert_eq!(transport.request_count(), 0);
+}
+
+#[tokio::test]
+async fn health_on_session_dialect_reports_reachable_after_init_and_list() {
+    // The healthy session-dialect path: initialize then tools/list answer, so
+    // health() reports reachable and names the negotiated protocol version.
+    let list_body = json!({ "jsonrpc": "2.0", "id": 2, "result": { "tools": [] } });
+    let transport = CannedTransport::new(vec![ok_initialize("sess-health"), ok_json(list_body)]);
+    let runtime = McpRuntime::new(session_endpoint(), transport.clone());
+
+    let health = runtime.health().await.expect("health succeeds");
+    assert!(health.reachable);
+    assert_eq!(health.kind, "mcp");
+    assert!(health.detail.contains("jeryu-forge"));
+    assert!(health.detail.contains("2025-11-25"));
+    // initialize then tools/list.
+    assert_eq!(transport.request_count(), 2);
+}
+
+#[tokio::test]
+async fn health_on_session_dialect_surfaces_init_failure_as_typed_error() {
+    // A failed initialize handshake must surface as a typed error through
+    // health(), never as a reachable report.
+    let bad_init = TransportResponse {
+        status: 500,
+        headers: BTreeMap::new(),
+        body: "initialize crashed".to_owned(),
+    };
+    let transport = CannedTransport::new(vec![bad_init]);
+    let runtime = McpRuntime::new(session_endpoint(), transport.clone());
+
+    let err = runtime
+        .health()
+        .await
+        .expect_err("an initialize failure must surface through health()");
+    match err {
+        BrokerError::HttpStatus {
+            endpoint,
+            status,
+            body,
+        } => {
+            assert_eq!(endpoint, "jeryu-forge");
+            assert_eq!(status, 500);
+            assert_eq!(body, "initialize crashed");
+        }
+        other => panic!("expected HttpStatus error, got {other:?}"),
+    }
+    // health() failed at the initialize handshake: tools/list never ran.
+    assert_eq!(transport.request_count(), 1);
+}
+
+// --- Fuzz / robustness: tools/call result decode + map_tool_result -----------
+//
+// map_tool_result derives `success` from `structuredContent.success` with an
+// `unwrap_or(true)` default, then sets `failed = is_error || !success`. The
+// laundering invariant is: an explicit failure signal — `isError: true` or
+// `structuredContent.success: false` — must NEVER be mapped to a successful
+// RuntimeOutcome (one whose `diagnostic_class` is None), and a hostile or
+// edge-shaped 200-OK body must NEVER panic the decode/map path.
+
+/// Invoke `jeryu.probe` against the sessionless dialect with a single canned
+/// 200-OK `result` body, returning the mapped outcome (or the error). Used to
+/// drive map_tool_result with adversarial `result` payloads with no network.
+async fn invoke_with_result(result: Value) -> crate::Result<crate::RuntimeOutcome> {
+    let body = json!({ "jsonrpc": "2.0", "id": 3, "result": result });
+    let transport = CannedTransport::new(vec![ok_json(body)]);
+    let runtime = McpRuntime::new(sessionless_endpoint(), transport.clone());
+    runtime.invoke(McpCall::new("jeryu.probe", json!({}))).await
+}
+
+#[tokio::test]
+async fn is_error_flag_is_never_laundered_into_a_success_outcome() {
+    // A 200-OK tools/call result whose `isError` is set must surface as a
+    // diagnosed (failed) outcome even when `structuredContent` omits `success`
+    // entirely — the `unwrap_or(true)` success default must not erase it.
+    let outcome = invoke_with_result(json!({
+        "content": [{ "type": "text", "text": "boom" }],
+        "structuredContent": { "data": { "n": 1 } },
+        "isError": true
+    }))
+    .await
+    .expect("a tool-error result still maps to an outcome, not a transport error");
+
+    assert!(
+        outcome.diagnostic_class.is_some(),
+        "isError: true must set a diagnostic_class, not launder as success"
+    );
+}
+
+#[tokio::test]
+async fn structured_success_false_is_never_laundered_into_a_success_outcome() {
+    // success: false with isError absent must still be a diagnosed failure.
+    let outcome = invoke_with_result(json!({
+        "structuredContent": { "success": false, "message": "denied", "data": null }
+    }))
+    .await
+    .expect("a success:false result maps to an outcome, not a transport error");
+
+    assert_eq!(
+        outcome.diagnostic_class.as_deref(),
+        Some("denied"),
+        "success: false must carry its message as the diagnostic_class"
+    );
+}
+
+#[tokio::test]
+async fn is_error_wins_over_an_explicit_success_true_field() {
+    // A contradictory envelope — isError: true alongside an explicit
+    // success: true — must fail closed on the error flag, never report success.
+    let outcome = invoke_with_result(json!({
+        "structuredContent": { "success": true, "message": "ignore me", "data": { "ok": 1 } },
+        "isError": true
+    }))
+    .await
+    .expect("a contradictory result maps to an outcome");
+
+    assert!(
+        outcome.diagnostic_class.is_some(),
+        "isError: true must win over an explicit success: true"
+    );
+}
+
+#[tokio::test]
+async fn is_error_with_non_object_structured_content_still_fails_closed() {
+    // Hostile shape: structuredContent is a bare string (not the {success,
+    // message, data} envelope) while isError is set. The `get("success")` lookup
+    // on a non-object Value returns None, so the success default is true — the
+    // isError flag must still carry the failure through without a panic, and the
+    // non-object content becomes the (diagnosed) output.
+    let outcome = invoke_with_result(json!({
+        "structuredContent": "catastrophic backend error",
+        "isError": true
+    }))
+    .await
+    .expect("a non-object structuredContent with isError must not panic");
+
+    assert!(
+        outcome.diagnostic_class.is_some(),
+        "isError: true with non-object content must not be laundered as success"
+    );
+    // With no `data` field reachable on a non-object, the whole value is output.
+    assert_eq!(outcome.output, json!("catastrophic backend error"));
+}
+
+#[tokio::test]
+async fn hostile_and_edge_structured_content_shapes_never_panic() {
+    // Drive map_tool_result through a battery of arbitrary, ill-typed, and
+    // boundary-valued `structuredContent` shapes. None may panic the decode/map
+    // path; each must yield a typed outcome (or a typed Decode error), and a
+    // shape carrying no failure signal must produce a clean (un-diagnosed)
+    // outcome rather than a laundered error.
+    let benign_shapes = vec![
+        json!({}),
+        json!({ "structuredContent": Value::Null }),
+        json!({ "structuredContent": [] }),
+        json!({ "structuredContent": [1, 2, 3] }),
+        json!({ "structuredContent": "a bare string" }),
+        json!({ "structuredContent": 42 }),
+        json!({ "structuredContent": -0.0 }),
+        json!({ "structuredContent": 1e308 }),
+        json!({ "structuredContent": true }),
+        json!({ "structuredContent": false }),
+        // Deeply nested data must clone through without overflowing the mapper.
+        json!({ "structuredContent": { "data": { "a": { "b": { "c": [[[[1]]]] } } } } }),
+        // Unicode and control-ish text in the message field.
+        json!({ "structuredContent": { "success": true, "message": "✓ \u{1f600} done\n\t" } }),
+        // success present but the wrong JSON type — `as_bool` yields None, so the
+        // success default applies; this must not panic regardless of mapping.
+        json!({ "structuredContent": { "success": "false" } }),
+        json!({ "structuredContent": { "success": 0 } }),
+        json!({ "structuredContent": { "success": Value::Null } }),
+        // message present but the wrong type — `as_str` yields None.
+        json!({ "structuredContent": { "success": false, "message": 12345 } }),
+        json!({ "structuredContent": { "success": false, "message": "" } }),
+        // data of every primitive shape.
+        json!({ "structuredContent": { "data": "text" } }),
+        json!({ "structuredContent": { "data": [1, 2, 3] } }),
+        json!({ "structuredContent": { "data": Value::Null } }),
+    ];
+
+    for shape in benign_shapes {
+        // Must never panic; an Ok outcome must round-trip its fixed evidence.
+        let outcome = invoke_with_result(shape.clone())
+            .await
+            .unwrap_or_else(|err| panic!("shape {shape} must not panic; got error {err:?}"));
+        assert_eq!(
+            outcome.evidence.len(),
+            1,
+            "every mapped outcome carries exactly one evidence record (shape {shape})"
+        );
+        assert_eq!(
+            outcome.evidence[0].uri, "mcp://jnoccio-router/jeryu.probe",
+            "evidence uri names the endpoint and tool (shape {shape})"
+        );
+        assert!(
+            !outcome.redacted,
+            "the mapper never sets redacted on its own (shape {shape})"
+        );
+    }
+
+    // Explicit failure signals across hostile content shapes must all be
+    // diagnosed, never laundered into a clean success.
+    let failing_shapes = vec![
+        json!({ "structuredContent": { "success": false }, "isError": false }),
+        json!({ "structuredContent": [], "isError": true }),
+        json!({ "structuredContent": 7, "isError": true }),
+        json!({ "structuredContent": Value::Null, "isError": true }),
+        json!({ "structuredContent": { "success": false, "data": { "x": 1 } } }),
+    ];
+    for shape in failing_shapes {
+        let outcome = invoke_with_result(shape.clone())
+            .await
+            .unwrap_or_else(|err| panic!("shape {shape} must not panic; got error {err:?}"));
+        assert!(
+            outcome.diagnostic_class.is_some(),
+            "an explicit failure signal must be diagnosed, not laundered (shape {shape})"
+        );
+    }
+}
+
+#[tokio::test]
+async fn non_object_top_level_result_fails_closed_as_decode() {
+    // A 200-OK body whose top-level `result` is not an object cannot deserialize
+    // into the JsonRpcResult shape, so it must fail closed as a typed Decode
+    // error — never panic, never an empty-success outcome.
+    for hostile_result in [json!("a string result"), json!([1, 2, 3]), json!(42)] {
+        let body = json!({ "jsonrpc": "2.0", "id": 3, "result": hostile_result });
+        let transport = CannedTransport::new(vec![ok_json(body)]);
+        let runtime = McpRuntime::new(sessionless_endpoint(), transport.clone());
+
+        let err = runtime
+            .invoke(McpCall::new("jeryu.probe", json!({})))
+            .await
+            .expect_err("a non-object result must fail closed");
+        assert!(
+            matches!(err, BrokerError::Decode { .. }),
+            "non-object result {hostile_result} must be a Decode error, got {err:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn truncated_and_garbage_call_bodies_fail_closed_without_panic() {
+    // Arbitrary non-JSON-RPC 200-OK call bodies must each fail closed as a typed
+    // Decode error rather than panicking or surfacing a success outcome.
+    let garbage_bodies = [
+        String::new(),
+        " ".to_owned(),
+        "{".to_owned(),
+        "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":".to_owned(),
+        "null".to_owned(),
+        "[]".to_owned(),
+        "\u{feff}{}".to_owned(),
+        "\u{0}\u{1}\u{2}".to_owned(),
+    ];
+    for body_text in garbage_bodies {
+        let response = TransportResponse {
+            status: 200,
+            headers: BTreeMap::new(),
+            body: body_text.clone(),
+        };
+        let transport = CannedTransport::new(vec![response]);
+        let runtime = McpRuntime::new(sessionless_endpoint(), transport.clone());
+
+        let err = runtime
+            .invoke(McpCall::new("jeryu.probe", json!({})))
+            .await
+            .expect_err("a garbage call body must fail closed");
+        assert!(
+            matches!(err, BrokerError::Decode { .. }),
+            "garbage body {body_text:?} must be a Decode error, got {err:?}"
+        );
+    }
+}

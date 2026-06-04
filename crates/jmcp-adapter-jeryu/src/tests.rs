@@ -33,6 +33,26 @@ impl JeryuClient for DownClient {
     }
 }
 
+/// A live forge that has no run for an empty id: an empty `run_id` resolves to
+/// no CI run, exactly as the real `GET .../ci/runs//evidence` returns non-2xx.
+struct NoSuchRunClient {
+    run: JeryuCiRun,
+}
+
+#[async_trait]
+impl JeryuClient for NoSuchRunClient {
+    async fn health(&self) -> Result<()> {
+        Ok(())
+    }
+
+    async fn ci_run_evidence(&self, run_id: &str) -> Result<JeryuCiRun> {
+        if run_id.is_empty() {
+            anyhow::bail!("jeryu ci evidence returned 404 Not Found");
+        }
+        Ok(self.run.clone())
+    }
+}
+
 fn adapter_with(run: JeryuCiRun) -> JeryuAdapter {
     JeryuAdapter::new(Arc::new(StubClient { run }))
 }
@@ -87,6 +107,19 @@ async fn missing_run_id_fails_closed() {
     let adapter = adapter_with(ok_run());
     let work_order = WorkOrder::submit("t/jeryu/e", "jeryu.ci", json!({}));
     assert!(adapter.execute(&work_order).await.is_err());
+}
+
+#[tokio::test]
+async fn empty_run_id_fails_closed() {
+    // An empty-string run_id must fail closed: a forge with no such run resolves
+    // it to nothing, so execute is Err and never emits a `jeryu://ci/run/` URI.
+    let adapter = JeryuAdapter::new(Arc::new(NoSuchRunClient { run: ok_run() }));
+    let work_order = WorkOrder::submit("t/jeryu/e", "jeryu.ci", json!({"run_id": ""}));
+    let result = adapter.execute(&work_order).await;
+    assert!(
+        result.is_err(),
+        "an empty run_id must fail closed, not resolve to a run uri"
+    );
 }
 
 #[tokio::test]

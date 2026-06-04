@@ -220,3 +220,23 @@ async fn blocking_systems(state: AppState) -> Result<Vec<SystemStatus>, anyhow::
         .await
         .map_err(|err| anyhow::anyhow!("systems health task failed: {err}"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jmcp_store::SqliteStore;
+
+    fn test_state() -> AppState {
+        AppState::new(SqliteStore::in_memory().unwrap())
+    }
+
+    #[tokio::test]
+    async fn work_order_route_returns_not_found_for_unknown_id() {
+        let error = work_order(State(test_state()), Path(Uuid::new_v4()))
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.0, StatusCode::NOT_FOUND);
+        assert!(error.1.contains("work order not found"));
+    }
+}

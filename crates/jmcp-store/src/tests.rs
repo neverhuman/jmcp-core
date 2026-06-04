@@ -1,13 +1,14 @@
 use super::*;
 use chrono::{Duration, Utc};
 use jmcp_domain::{
-    Approval, ApprovalChallenge, ApprovalChallengeState, ApprovalChannel, AttentionLevel,
-    AttentionPacket, CapabilityAuth, CapabilityCard, CapabilityTransport, EscalationRequirement,
-    Evidence, HealthLevel, IncidentRecord, IncidentSeverity, IncidentState, InventoryCard,
-    InventoryCardKind, JailgunAuthSummary, JailgunRegistration, JailgunRunStateSnapshot, Lease,
-    MemoryPromotionState, MemoryRecord, PlanDAG, PlanNode, PlanStatus, PlanStepStatus,
-    PromotionDecision, PromotionVerdict, RiskTier, SideEffectClass, ToolCallMode, ToolCallPlan,
-    ToolCallStatus, ToolObservation, VoiceCandidate, VoiceRiskLevel, VoiceSession,
+    AdapterHealth, Approval, ApprovalChallenge, ApprovalChallengeState, ApprovalChannel, AskKind,
+    AskRequest, AskResponse, AskRoute, AttentionLevel, AttentionPacket, CapabilityAuth,
+    CapabilityCard, CapabilityTransport, EscalationPacket, EscalationRequirement, Evidence,
+    HealthLevel, IncidentRecord, IncidentSeverity, IncidentState, InventoryCard, InventoryCardKind,
+    JailgunAuthSummary, JailgunRegistration, JailgunRunStateSnapshot, Lease, MemoryPromotionState,
+    MemoryQuery, MemoryRecord, PlanDAG, PlanNode, PlanStatus, PlanStepStatus, ProcessObservation,
+    ProcessStatus, PromotionDecision, PromotionVerdict, RiskTier, SideEffectClass, ToolCallMode,
+    ToolCallPlan, ToolCallStatus, ToolObservation, VoiceCandidate, VoiceRiskLevel, VoiceSession,
     VoiceSessionState, WorkOrder,
 };
 use serde_json::json;
@@ -484,4 +485,343 @@ fn persists_jailgun_registration_without_token_material() {
 
     store.rebuild_work_order_projection_from_events().unwrap();
     assert_eq!(store.jailgun_registration().unwrap(), Some(registration));
+}
+
+// ---------------------------------------------------------------------------
+// adapter.health: live projection dedups by name (latest checked_at wins) and
+// replay reconstructs the same single row.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn adapter_health_dedups_by_name_and_replays_identically() {
+    let store = SqliteStore::in_memory().unwrap();
+    let anchor = chrono::DateTime::parse_from_rfc3339("2025-01-01T12:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+
+    let earlier = AdapterHealth {
+        name: "jeryu".to_owned(),
+        health: HealthLevel::Watch,
+        endpoint: Some("http://127.0.0.1:18877".to_owned()),
+        detail: "warming up".to_owned(),
+        checked_at: anchor,
+    };
+    // Same name, later checked_at and a fresher health level.
+    let later = AdapterHealth {
+        name: "jeryu".to_owned(),
+        health: HealthLevel::Nominal,
+        endpoint: Some("http://127.0.0.1:18877".to_owned()),
+        detail: "reachable".to_owned(),
+        checked_at: anchor + Duration::minutes(5),
+    };
+
+    store.record_adapter_health(&earlier).unwrap();
+    store.record_adapter_health(&later).unwrap();
+
+    // The projection is keyed on name: only the latest row survives.
+    let live = store.list_adapter_health().unwrap();
+    assert_eq!(live, vec![later.clone()], "on conflict(name) keeps latest");
+
+    // The event log keeps both reports.
+    assert_eq!(store.event_count().unwrap(), 2);
+
+    // Replay re-folds both events in order; the name-keyed projection collapses
+    // back to the same single latest row.
+    let checkpoint = store.rebuild_work_order_projection_from_events().unwrap();
+    assert_eq!(checkpoint.rebuilt_work_orders, 0);
+    assert_eq!(
+        store.list_adapter_health().unwrap(),
+        live,
+        "replay reconstructs the deduped adapter_health row identically",
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Global (None) evidence: recorded unattached, no work order touched, and the
+// Uuid::nil <-> None mapping survives replay as exactly one unattached row.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn global_evidence_stays_unattached_through_replay() {
+    let store = SqliteStore::in_memory().unwrap();
+    let anchor = chrono::DateTime::parse_from_rfc3339("2025-01-01T12:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    let evidence = Evidence {
+        kind: "policy.digest".to_owned(),
+        uri: "sha256:global".to_owned(),
+        captured_at: anchor,
+    };
+
+    store.record_evidence(None, &evidence).unwrap();
+
+    // The evidence is listed, and no work order projection was created or
+    // touched (there are none).
+    assert_eq!(store.list_evidence().unwrap(), vec![evidence.clone()]);
+    assert!(store.list_work_orders().unwrap().is_empty());
+
+    // The event aggregate_id is the nil Uuid (the None mapping), and the
+    // evidence projection row has a null work_order_id.
+    let aggregate_id: String = store
+        .conn
+        .query_row("select aggregate_id from events", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(aggregate_id, Uuid::nil().to_string());
+    let attached: i64 = store
+        .conn
+        .query_row(
+            "select count(*) from evidence where work_order_id is not null",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(attached, 0, "global evidence projects work_order_id null");
+
+    // Replay rebuilds exactly one unattached evidence row (nil <-> None).
+    store.rebuild_work_order_projection_from_events().unwrap();
+    assert_eq!(store.list_evidence().unwrap(), vec![evidence]);
+    let rows: i64 = store
+        .conn
+        .query_row("select count(*) from evidence", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(rows, 1);
+    let attached_after: i64 = store
+        .conn
+        .query_row(
+            "select count(*) from evidence where work_order_id is not null",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(attached_after, 0, "still unattached after replay");
+}
+
+// ---------------------------------------------------------------------------
+// events_after surfaces a decode error rather than silently dropping or
+// panicking on a malformed stored event.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn events_after_returns_error_on_malformed_event_row() {
+    let store = SqliteStore::in_memory().unwrap();
+
+    // A non-UUID aggregate_id cannot be parsed back into a Uuid; events_after
+    // must surface this as an Err, never a panic or a silently skipped row.
+    store
+        .conn
+        .execute(
+            "insert into events (aggregate_id, event_type, data) values (?1, ?2, ?3)",
+            params!["not-a-uuid", "work_order.submitted", "{}"],
+        )
+        .unwrap();
+    assert!(
+        store.events_after(0).is_err(),
+        "a non-UUID aggregate_id must produce an Err",
+    );
+
+    // A second store with valid aggregate_id but non-JSON data column must also
+    // surface a decode error rather than dropping the row.
+    let other = SqliteStore::in_memory().unwrap();
+    other
+        .conn
+        .execute(
+            "insert into events (aggregate_id, event_type, data) values (?1, ?2, ?3)",
+            params![
+                Uuid::new_v4().to_string(),
+                "work_order.submitted",
+                "{ not json"
+            ],
+        )
+        .unwrap();
+    assert!(
+        other.events_after(0).is_err(),
+        "a non-JSON data column must produce an Err",
+    );
+}
+
+// ---------------------------------------------------------------------------
+// ask_response / escalation_packet / process_observation toolplane kinds list
+// live and reconstruct identically after a replay rebuild.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn ask_escalation_process_kinds_replay_identically() {
+    let store = SqliteStore::in_memory().unwrap();
+    let anchor = chrono::DateTime::parse_from_rfc3339("2025-01-01T12:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+
+    let ask = AskResponse {
+        id: Uuid::new_v4(),
+        request: AskRequest {
+            question: "what owns dispatch?".to_owned(),
+            kind: Some(AskKind::Code),
+            subject: Some("t/s/ask".to_owned()),
+            context: json!({}),
+        },
+        route: AskRoute {
+            primary: "jeryu".to_owned(),
+            alternates: vec!["local".to_owned()],
+            reason: "code question".to_owned(),
+        },
+        answer: "the dispatcher".to_owned(),
+        confidence: "high".to_owned(),
+        observations: Vec::new(),
+        evidence: vec![Evidence {
+            kind: "ask.answer".to_owned(),
+            uri: "sha256:ask".to_owned(),
+            captured_at: anchor,
+        }],
+        created_at: anchor,
+    };
+    let escalation = EscalationPacket {
+        id: Uuid::new_v4(),
+        title: "needs approval".to_owned(),
+        reason: "risk tier crossed".to_owned(),
+        risk_tier: RiskTier::R2,
+        requested_approval: true,
+        rollback_plan: Some("revert route".to_owned()),
+        evidence: vec![Evidence {
+            kind: "escalation.context".to_owned(),
+            uri: "sha256:escalation".to_owned(),
+            captured_at: anchor,
+        }],
+        created_at: anchor,
+    };
+    let observation = ProcessObservation {
+        id: Uuid::new_v4(),
+        process_key: "worker-1".to_owned(),
+        command: Some("jmcpd serve".to_owned()),
+        status: ProcessStatus::Running,
+        pty: None,
+        stuck: false,
+        diagnostic_class: None,
+        started_at: Some(anchor),
+        updated_at: anchor + Duration::minutes(1),
+    };
+
+    store.record_ask_response(&ask).unwrap();
+    store.record_escalation_packet(&escalation).unwrap();
+    store.record_process_observation(&observation).unwrap();
+
+    assert_eq!(store.list_ask_responses().unwrap(), vec![ask.clone()]);
+    assert_eq!(
+        store.list_escalation_packets().unwrap(),
+        vec![escalation.clone()]
+    );
+    assert_eq!(
+        store.list_process_observations().unwrap(),
+        vec![observation.clone()]
+    );
+
+    let checkpoint = store.rebuild_work_order_projection_from_events().unwrap();
+    assert_eq!(checkpoint.rebuilt_work_orders, 0);
+    assert_eq!(store.list_ask_responses().unwrap(), vec![ask]);
+    assert_eq!(store.list_escalation_packets().unwrap(), vec![escalation]);
+    assert_eq!(
+        store.list_process_observations().unwrap(),
+        vec![observation]
+    );
+}
+
+// ---------------------------------------------------------------------------
+// A toolplane event with neither an id nor a timestamp key still replays into a
+// row (random Uuid id + Utc::now updated_at), never dropped or errored.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn toolplane_event_without_id_or_timestamp_replays_into_a_row() {
+    let store = SqliteStore::in_memory().unwrap();
+
+    // Inject a toolplane-kinded event whose data carries no `id` and no
+    // recognized timestamp key. Replay must mint a Uuid and an Utc::now
+    // updated_at for it rather than skipping or erroring.
+    store
+        .conn
+        .execute(
+            "insert into events (aggregate_id, event_type, data) values (?1, ?2, ?3)",
+            params![
+                Uuid::new_v4().to_string(),
+                "ask.response.recorded",
+                json!({ "answer": "no id, no timestamp" }).to_string()
+            ],
+        )
+        .unwrap();
+
+    store.rebuild_work_order_projection_from_events().unwrap();
+
+    let rows: i64 = store
+        .conn
+        .query_row(
+            "select count(*) from toolplane_records where kind = ?1",
+            ["ask_response"],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(rows, 1, "the id/timestamp-less toolplane event replays");
+
+    let (id, updated_at): (String, String) = store
+        .conn
+        .query_row(
+            "select id, updated_at from toolplane_records where kind = ?1",
+            ["ask_response"],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert!(
+        Uuid::parse_str(&id).is_ok(),
+        "missing id is filled with a minted Uuid",
+    );
+    assert!(
+        !updated_at.is_empty(),
+        "missing timestamp is filled with an Utc::now value",
+    );
+}
+
+// ---------------------------------------------------------------------------
+// search_memory_records clamps the requested limit to at most 100 results.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn search_memory_records_clamps_limit_to_one_hundred() {
+    let store = SqliteStore::in_memory().unwrap();
+    let anchor = chrono::DateTime::parse_from_rfc3339("2025-01-01T12:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+
+    // Record more than 100 records that all match the same query term.
+    for index in 0..150 {
+        let record = MemoryRecord {
+            id: Uuid::new_v4(),
+            lesson: format!("dispatcher routing lesson {index}"),
+            scope: "repo:jmcp".to_owned(),
+            source_evidence: vec![Evidence {
+                kind: "note".to_owned(),
+                uri: format!("sha256:memory-{index}"),
+                captured_at: anchor,
+            }],
+            freshness: "fresh".to_owned(),
+            counterexamples: Vec::new(),
+            poisoning_checks: vec!["source-evidence-present".to_owned()],
+            promotion_policy: "jmcp".to_owned(),
+            state: MemoryPromotionState::Promoted,
+            expires_at: Some(anchor + Duration::days(7)),
+            created_at: anchor,
+            updated_at: anchor + Duration::seconds(index),
+        };
+        store.record_memory_record(&record).unwrap();
+    }
+
+    let query = MemoryQuery {
+        query: "dispatcher".to_owned(),
+        scope: None,
+        states: Vec::new(),
+        limit: Some(500),
+    };
+    let results = store.search_memory_records(&query).unwrap();
+    assert_eq!(
+        results.len(),
+        100,
+        "an over-large limit is clamped to the 100-result ceiling",
+    );
 }

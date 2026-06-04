@@ -2,9 +2,10 @@ use super::*;
 use chrono::{Duration, Utc};
 use jmcp_domain::{
     Evidence, MemoryPromotionState, MemoryProposal, MemoryProposalStatus, MemoryQuarantineRequest,
-    MemoryQuery,
+    MemoryQuery, ToolCallRequest, ToolCallStatus,
 };
 use jmcp_store::SqliteStore;
+use serde_json::json;
 use uuid::Uuid;
 
 fn test_state() -> AppState {
@@ -142,4 +143,186 @@ fn maintenance_expires_old_proposed_memory() {
         })
         .unwrap();
     assert_eq!(expired[0].state, MemoryPromotionState::Expired);
+}
+
+#[test]
+fn quarantined_proposal_cannot_be_re_promoted() {
+    let state = test_state();
+    let id = Uuid::new_v4();
+    state
+        .propose_memory(proposal(id, "Quarantine then promote re-entry is refused"))
+        .unwrap();
+    state
+        .quarantine_memory_proposal(
+            id,
+            MemoryQuarantineRequest {
+                diagnostic_class: "poisoning_suspected".to_owned(),
+                evidence: source_evidence(),
+            },
+        )
+        .unwrap();
+
+    let error = state.promote_memory_proposal(id).unwrap_err();
+
+    assert!(error
+        .to_string()
+        .contains("memory promotion blocked by counterexamples"));
+    let still_quarantined = state
+        .search_memory(MemoryQuery {
+            query: "Quarantine then promote".to_owned(),
+            scope: None,
+            states: Vec::new(),
+            limit: None,
+        })
+        .unwrap();
+    assert_eq!(
+        still_quarantined[0].state,
+        MemoryPromotionState::Quarantined
+    );
+    // No promotion was recorded: the store holds no lifecycle decision and the
+    // accessor still returns only the canned sample.
+    assert!(state
+        .promotion_decisions()
+        .unwrap()
+        .iter()
+        .all(|decision| decision.verifier != "jmcp.memory.lifecycle"));
+}
+
+#[test]
+fn promotion_is_refused_when_record_carries_counterexamples() {
+    let state = test_state();
+    let id = Uuid::new_v4();
+    state
+        .propose_memory(proposal(id, "Counterexamples block promotion"))
+        .unwrap();
+    let mut record = state
+        .search_memory(MemoryQuery {
+            query: "Counterexamples block".to_owned(),
+            scope: None,
+            states: Vec::new(),
+            limit: None,
+        })
+        .unwrap()
+        .remove(0);
+    record
+        .counterexamples
+        .push("diagnostic:contradiction_found".to_owned());
+    state.record_memory_record(&record).unwrap();
+
+    let error = state.promote_memory_proposal(id).unwrap_err();
+
+    assert!(error
+        .to_string()
+        .contains("memory promotion blocked by counterexamples"));
+    assert!(state
+        .promotion_decisions()
+        .unwrap()
+        .iter()
+        .all(|decision| decision.verifier != "jmcp.memory.lifecycle"));
+}
+
+#[test]
+fn quarantine_requires_diagnostic_class_and_evidence() {
+    let state = test_state();
+    let id = Uuid::new_v4();
+    state
+        .propose_memory(proposal(id, "Quarantine input guards fail closed"))
+        .unwrap();
+
+    let whitespace_class = state
+        .quarantine_memory_proposal(
+            id,
+            MemoryQuarantineRequest {
+                diagnostic_class: "   ".to_owned(),
+                evidence: source_evidence(),
+            },
+        )
+        .unwrap_err();
+    assert!(whitespace_class
+        .to_string()
+        .contains("memory quarantine requires diagnosticClass"));
+
+    let empty_evidence = state
+        .quarantine_memory_proposal(
+            id,
+            MemoryQuarantineRequest {
+                diagnostic_class: "poisoning_suspected".to_owned(),
+                evidence: Vec::new(),
+            },
+        )
+        .unwrap_err();
+    assert!(empty_evidence
+        .to_string()
+        .contains("memory quarantine requires evidence"));
+}
+
+#[test]
+fn promotion_requires_source_evidence_on_the_record() {
+    let state = test_state();
+    let id = Uuid::new_v4();
+    state
+        .propose_memory(proposal(id, "Promotion requires source evidence"))
+        .unwrap();
+    let mut record = state
+        .search_memory(MemoryQuery {
+            query: "Promotion requires".to_owned(),
+            scope: None,
+            states: Vec::new(),
+            limit: None,
+        })
+        .unwrap()
+        .remove(0);
+    record.source_evidence = Vec::new();
+    state.record_memory_record(&record).unwrap();
+
+    let error = state.promote_memory_proposal(id).unwrap_err();
+
+    assert!(error
+        .to_string()
+        .contains("memory promotion requires source evidence"));
+    assert!(state
+        .promotion_decisions()
+        .unwrap()
+        .iter()
+        .all(|decision| decision.verifier != "jmcp.memory.lifecycle"));
+}
+
+#[test]
+fn memory_query_invoke_without_query_terms_fails_invalid_input_without_search() {
+    let state = test_state();
+    // A persisted record proves the guard short-circuits before any search:
+    // an unfiltered search would surface it, but invalid input never reaches one.
+    state
+        .propose_memory(proposal(
+            Uuid::new_v4(),
+            "Searchable record that must stay untouched",
+        ))
+        .unwrap();
+
+    let observation = state
+        .call_tool(
+            "jmcp.memory.query",
+            ToolCallRequest {
+                input: json!({ "scope": "repo:jmcp", "limit": 5 }),
+                reason: Some("missing query terms".to_owned()),
+                lease_holder: None,
+                idempotency_key: None,
+            },
+        )
+        .unwrap();
+
+    assert_eq!(observation.status, ToolCallStatus::Failed);
+    assert_eq!(
+        observation.diagnostic_class.as_deref(),
+        Some("invalid_input")
+    );
+    assert_eq!(observation.output["accepted"], false);
+    assert_eq!(observation.output["operation"], "memory.query");
+    // No search ran: there is no record count or records array in the output.
+    assert!(observation.output.get("count").is_none());
+    assert!(observation.output.get("records").is_none());
+    assert!(observation
+        .evidence
+        .iter()
+        .any(|item| item.kind == "broker.invalid_input"));
 }

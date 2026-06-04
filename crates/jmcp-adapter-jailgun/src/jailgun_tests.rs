@@ -514,6 +514,28 @@ async fn summary_falls_back_to_rest_when_mcp_unavailable() {
     std::env::remove_var(jailgun_allowed_policy_env());
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn summary_polling_times_out() {
+    // A server that always returns 202 Accepted: the summary is never ready, so a
+    // sub-second timeout must abort the poll loop with a timeout error rather than
+    // spin forever.
+    let base_url = always_202_server();
+    let _guard = env_lock();
+    std::env::set_var("JMCP_JAILGUN_ALLOWED_URLS", &base_url);
+    let client = HttpJailgunRunClient::new(&base_url, "secret");
+
+    let error = client
+        .wait_for_summary("/api/runs/run-1/agent-summary", Duration::from_millis(50))
+        .await
+        .expect_err("an always-202 summary must time out");
+
+    assert!(
+        error.to_string().contains("summary timed out"),
+        "unexpected error: {error}"
+    );
+    std::env::remove_var("JMCP_JAILGUN_ALLOWED_URLS");
+}
+
 #[test]
 fn review_packet_rejects_prompt_text_leakage() {
     let dir = temp_dir();
@@ -699,6 +721,23 @@ fn scripted_server(
         }
     });
     (format!("http://{addr}"), rx)
+}
+
+fn always_202_server() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    thread::spawn(move || {
+        for conn in listener.incoming() {
+            let Ok(mut stream) = conn else { break };
+            let mut bytes = [0_u8; 8192];
+            let _ = stream.read(&mut bytes);
+            let _ = write!(
+                stream,
+                "HTTP/1.1 202 Accepted\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+            );
+        }
+    });
+    format!("http://{addr}")
 }
 
 #[cfg(unix)]

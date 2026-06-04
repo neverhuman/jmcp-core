@@ -273,6 +273,42 @@ async fn execute_polls_until_terminal() {
     assert!(stub.idx.load(Ordering::SeqCst) >= 3);
 }
 
+#[tokio::test]
+async fn execute_with_zero_poll_timeout_returns_partial_status_not_hang() {
+    // A runner that never settles: every status poll reports the same
+    // non-terminal (running) snapshot. With `poll_timeout_secs:0` the poll
+    // budget is already spent on the first read, so the adapter must break with
+    // the partial snapshot and emit degraded evidence rather than loop forever.
+    let running = status_of(
+        "run-degraded",
+        vec![phase("a", "complete"), phase("b", "running")],
+    );
+    let stub = Arc::new(StubRunner::new(vec![running]));
+    let adapter = ZyalAdapter::new(stub.clone()).with_poll_interval(Duration::from_millis(1));
+    let wo = WorkOrder::submit(
+        "t/zyal/e",
+        "zyal.run",
+        json!({
+            "manifest": { "id": "m", "name": "m", "objective": "o", "phases": [] },
+            "run_id": "run-degraded",
+            "poll_timeout_secs": 0,
+        }),
+    );
+
+    let ev = adapter
+        .execute(&wo)
+        .await
+        .expect("execute returns, never hangs");
+
+    // The run is reported as partial (not complete/failed) — degraded evidence.
+    let state = ev.iter().find(|e| e.kind == "zyal.status").unwrap();
+    assert_eq!(state.uri, "zyal://run/run-degraded/status/partial");
+    let progress = ev.iter().find(|e| e.kind == "zyal.progress").unwrap();
+    assert_eq!(progress.uri, "zyal://run/run-degraded/progress/50");
+    // The poll budget was spent immediately: a single status read, no looping.
+    assert_eq!(stub.idx.load(Ordering::SeqCst), 1);
+}
+
 // ---- Fake-binary integration tests for CliZyalRunner ----
 
 #[cfg(unix)]

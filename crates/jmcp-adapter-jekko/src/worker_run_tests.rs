@@ -133,3 +133,78 @@ fn status_helpers_read_running_and_job_id() {
     assert_eq!(status_of(&missing), None);
     assert_eq!(job_id_of(&missing), None);
 }
+
+/// Spin up an ephemeral local router that answers every JSON-RPC `tools/call`
+/// with the same canned `structuredContent` body, and serve enough connections
+/// for the initial `worker_run` plus the bounded detached `job_result` polls.
+/// Returns the base URL the [`HttpJekkoClient`] is pointed at.
+fn always_router(structured: serde_json::Value, connections: usize) -> String {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let body = serde_json::to_string(&json!({
+        "jsonrpc": "2.0",
+        "id": "1",
+        "result": { "structuredContent": structured },
+    }))
+    .unwrap();
+    std::thread::spawn(move || {
+        for _ in 0..connections {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let mut buf = [0u8; 8192];
+            let _ = stream.read(&mut buf);
+            let header = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(header.as_bytes());
+            let _ = stream.write_all(body.as_bytes());
+            let _ = stream.flush();
+        }
+    });
+    format!("http://{addr}")
+}
+
+fn client_for(base_url: &str) -> HttpJekkoClient {
+    HttpJekkoClient {
+        http: reqwest::Client::new(),
+        jekko_base_url: base_url.to_owned(),
+        jnoccio_base_url: base_url.to_owned(),
+        api_key: None,
+    }
+}
+
+fn worker_request() -> JekkoRunRequest {
+    JekkoRunRequest {
+        prompt: "fix the parser".to_owned(),
+        cwd: ".".to_owned(),
+        model: "test-model".to_owned(),
+    }
+}
+
+#[tokio::test]
+async fn detached_run_that_never_settles_fails_closed_after_bounded_polls() {
+    // A router that always reports `running` with a job_id: the initial
+    // worker_run plus every bounded job_result poll stay non-terminal, so the
+    // call must fail closed with the detached message rather than hang or
+    // silently succeed. One worker_run call + MAX_DETACHED_POLLS job_result
+    // polls are served.
+    let base_url = always_router(
+        json!({ "status": "running", "job_id": "job-detached" }),
+        1 + MAX_DETACHED_POLLS,
+    );
+    let client = client_for(&base_url);
+
+    let error = run_worker(&client, worker_request())
+        .await
+        .expect_err("a never-settling detached run must fail closed");
+
+    assert!(
+        error.to_string().contains("still running (detached)"),
+        "err: {error}"
+    );
+}

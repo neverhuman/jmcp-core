@@ -169,6 +169,313 @@ fn tie_break_applies_only_within_equal_scores() {
     assert_eq!(ids(&ranked), vec!["zzz", "aaa"]);
 }
 
+// ---------------------------------------------------------------------------
+// Non-finite input factors are guarded: a NaN factor never poisons the score.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn nan_factor_is_guarded_and_ordering_stays_deterministic() {
+    // A poisoned input (risk = NaN) ranked alongside a healthy one. The
+    // `normalized` guard must coerce every factor to a finite value in 0..=1, so
+    // the score is finite and the total order is deterministic, never undefined.
+    let mut poisoned = neutral("poisoned");
+    poisoned.risk = f32::NAN;
+    let mut healthy = neutral("healthy");
+    healthy.risk = 0.5;
+
+    let reason = rank_reason(&poisoned, now());
+
+    // Every normalized factor is finite and within the closed unit interval.
+    let factors = [
+        reason.factors.risk,
+        reason.factors.blockedness,
+        reason.factors.approval_expiry_pressure,
+        reason.factors.lease_pressure,
+        reason.factors.adapter_degraded_weight,
+        reason.factors.evidence_gap_weight,
+        reason.factors.user_query_relevance,
+        reason.factors.freshness,
+        reason.factors.downstream_blast_radius,
+    ];
+    for factor in factors {
+        assert!(factor.is_finite(), "factor must be finite, got {factor}");
+        assert!(
+            (0.0..=1.0).contains(&factor),
+            "factor must be within 0..=1, got {factor}"
+        );
+    }
+    // The NaN risk is clamped to 0.0, leaving a finite zero score.
+    assert_eq!(reason.factors.risk, 0.0, "NaN risk is guarded to 0.0");
+    assert!(reason.score.is_finite(), "the score must be finite");
+
+    // The ranked total order is deterministic: the healthy input outranks the
+    // guarded-to-zero poisoned one, identically across repeated runs.
+    let inputs = vec![poisoned.clone(), healthy.clone()];
+    let first = rank_inputs(inputs.clone(), now());
+    let second = rank_inputs(inputs, now());
+    assert_eq!(ids(&first), vec!["healthy", "poisoned"]);
+    assert_eq!(
+        ids(&first),
+        ids(&second),
+        "ranking with a NaN factor is deterministic across runs"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Property-style coverage: `rank_inputs` defines a deterministic, replay-stable
+// total order that is a strict weak ordering over a varied input population.
+// ---------------------------------------------------------------------------
+
+/// A deterministically varied population spanning the full ranking surface:
+/// distinct risk / blockedness / freshness levels, with and without approval and
+/// lease expiry pressure, plus a few score collisions to exercise the id
+/// tie-break. Every id is unique so the produced order is a *strict* total order.
+fn varied_population() -> Vec<RankInput> {
+    let risk_levels = [0.0_f32, 0.25, 0.5, 0.75, 1.0];
+    let blocked_levels = [0.0_f32, 0.5, 1.0];
+    let freshness_ages = [0_i64, 30, 90]; // minutes before `now`
+    let expiry: [(Option<i64>, Option<i64>); 3] = [
+        (None, None),
+        (Some(5), None), // tight approval window
+        (Some(45), Some(5)),
+    ];
+
+    let mut population = Vec::new();
+    let mut seq = 0usize;
+    for &risk in &risk_levels {
+        for &blocked in &blocked_levels {
+            for &age in &freshness_ages {
+                for &(approval, lease) in &expiry {
+                    let mut input = neutral(&format!("item-{seq:04}"));
+                    input.risk = risk;
+                    input.blockedness = blocked;
+                    input.updated_at = now() - Duration::minutes(age);
+                    input.approval_expires_at = approval.map(|m| now() + Duration::minutes(m));
+                    input.lease_expires_at = lease.map(|m| now() + Duration::minutes(m));
+                    population.push(input);
+                    seq += 1;
+                }
+            }
+        }
+    }
+    population
+}
+
+/// The pairwise comparison the ranking contract implies: higher score first,
+/// then ascending id. Returns whether `left` strictly precedes `right`. This
+/// mirrors the production sort key in `rank_inputs` (score desc, id asc).
+fn precedes(left: &RankedInput, right: &RankedInput) -> bool {
+    use std::cmp::Ordering;
+    // `total_cmp` is the *descending* score key, so a higher score for `left`
+    // compares `Less` and means `left` comes first.
+    match left.reason.score.total_cmp(&right.reason.score) {
+        Ordering::Greater => true, // left has the higher score
+        Ordering::Less => false,   // right has the higher score
+        Ordering::Equal => left.input.id < right.input.id,
+    }
+}
+
+#[test]
+fn ranking_is_deterministic_and_replay_stable() {
+    // Same inputs ranked repeatedly (and re-ranked from scratch) must yield the
+    // identical ordering *and* the identical scores every time — a pure function
+    // of (inputs, now) with no run-to-run drift.
+    let population = varied_population();
+    let baseline = rank_inputs(population.clone(), now());
+
+    for run in 0..8 {
+        let replay = rank_inputs(population.clone(), now());
+        assert_eq!(
+            ids(&baseline),
+            ids(&replay),
+            "replay run {run} produced a different ordering"
+        );
+        assert_eq!(
+            baseline.len(),
+            replay.len(),
+            "replay run {run} produced a different cardinality"
+        );
+        for (base, again) in baseline.iter().zip(replay.iter()) {
+            assert_eq!(
+                base.input.id, again.input.id,
+                "replay run {run} reordered ids"
+            );
+            // Bit-for-bit score equality: replay must reproduce the exact score,
+            // not merely an approximately equal one.
+            assert!(
+                base.reason.score.to_bits() == again.reason.score.to_bits(),
+                "replay run {run} changed the score for {}: {} vs {}",
+                base.input.id,
+                base.reason.score,
+                again.reason.score,
+            );
+        }
+    }
+}
+
+#[test]
+fn ranking_is_a_strict_total_order_independent_of_input_order() {
+    // The same population shuffled into several arrival orders must all collapse
+    // to one canonical ranked sequence: ordering is a function of (score, id),
+    // never of insertion order.
+    let population = varied_population();
+    let canonical_ranked = rank_inputs(population.clone(), now());
+    let canonical = owned_ids(&canonical_ranked);
+
+    // Every id is unique, so the canonical order is a strict total order: no two
+    // distinct items may occupy an ambiguous position.
+    let mut seen = std::collections::BTreeSet::new();
+    for id in &canonical {
+        assert!(
+            seen.insert(id.clone()),
+            "id {id} appears twice in the ranked order"
+        );
+    }
+
+    let permutations = [
+        rotate(&population, 1),
+        rotate(&population, 7),
+        reverse(&population),
+        stride_shuffle(&population),
+    ];
+    for (label, permuted) in [
+        ("rotate-1", &permutations[0]),
+        ("rotate-7", &permutations[1]),
+        ("reversed", &permutations[2]),
+        ("stride", &permutations[3]),
+    ] {
+        let ranked = owned_ids(&rank_inputs(permuted.clone(), now()));
+        assert_eq!(
+            canonical, ranked,
+            "permutation {label} changed the ranked order",
+        );
+    }
+}
+
+#[test]
+fn pairwise_comparison_is_a_strict_weak_ordering() {
+    // The ranking comparator must be a strict weak ordering: irreflexive,
+    // asymmetric, and transitive, with transitive incomparability. We verify
+    // these axioms exhaustively over every pair (and triple) of the produced
+    // ranked set, and confirm the produced sequence agrees with the comparator
+    // (no adjacent pair is in the wrong order).
+    let ranked = rank_inputs(varied_population(), now());
+    assert!(
+        ranked.len() >= 2,
+        "need a non-trivial population to compare"
+    );
+
+    // Incomparable == equivalent rank: neither precedes the other.
+    let equivalent = |a: &RankedInput, b: &RankedInput| !precedes(a, b) && !precedes(b, a);
+
+    for a in &ranked {
+        // Irreflexivity: nothing precedes itself.
+        assert!(
+            !precedes(a, a),
+            "comparator must be irreflexive for {}",
+            a.input.id
+        );
+
+        for b in &ranked {
+            // Asymmetry: a<b and b<a can never both hold.
+            if precedes(a, b) {
+                assert!(
+                    !precedes(b, a),
+                    "comparator is not asymmetric for {} vs {}",
+                    a.input.id,
+                    b.input.id,
+                );
+            }
+            // With unique ids, distinct items are never equivalent: the order is
+            // strict and total, leaving no contradictory/ambiguous pair.
+            if a.input.id != b.input.id {
+                assert!(
+                    !equivalent(a, b),
+                    "distinct items {} and {} are incomparable; order is not total",
+                    a.input.id,
+                    b.input.id,
+                );
+            }
+        }
+    }
+
+    // Transitivity of precedence and of equivalence over every ordered triple.
+    for a in &ranked {
+        for b in &ranked {
+            for c in &ranked {
+                if precedes(a, b) && precedes(b, c) {
+                    assert!(
+                        precedes(a, c),
+                        "precedence not transitive: {} < {} < {} but not {} < {}",
+                        a.input.id,
+                        b.input.id,
+                        c.input.id,
+                        a.input.id,
+                        c.input.id,
+                    );
+                }
+                if equivalent(a, b) && equivalent(b, c) {
+                    assert!(
+                        equivalent(a, c),
+                        "equivalence not transitive across {} {} {}",
+                        a.input.id,
+                        b.input.id,
+                        c.input.id,
+                    );
+                }
+            }
+        }
+    }
+
+    // The produced sequence must be consistent with the comparator: each item
+    // precedes (or is equivalent to) the next, never the reverse.
+    for window in ranked.windows(2) {
+        let (earlier, later) = (&window[0], &window[1]);
+        assert!(
+            !precedes(later, earlier),
+            "produced order violates the comparator: {} placed before {}",
+            later.input.id,
+            earlier.input.id,
+        );
+    }
+}
+
+fn rotate(population: &[RankInput], by: usize) -> Vec<RankInput> {
+    let mut rotated = population.to_vec();
+    rotated.rotate_left(by % population.len().max(1));
+    rotated
+}
+
+fn reverse(population: &[RankInput]) -> Vec<RankInput> {
+    let mut reversed = population.to_vec();
+    reversed.reverse();
+    reversed
+}
+
+/// A deterministic order-scrambling permutation that interleaves the population
+/// by a coprime stride, exercising arrival orders the rotations miss.
+fn stride_shuffle(population: &[RankInput]) -> Vec<RankInput> {
+    let len = population.len();
+    if len == 0 {
+        return Vec::new();
+    }
+    let stride = 7; // coprime with the population length (135)
+    let mut out = Vec::with_capacity(len);
+    let mut idx = 0usize;
+    for _ in 0..len {
+        out.push(population[idx].clone());
+        idx = (idx + stride) % len;
+    }
+    // A coprime stride visits every index exactly once; guard that invariant so
+    // the permutation can never silently drop or duplicate inputs.
+    assert_eq!(out.len(), len, "stride shuffle must be a permutation");
+    out
+}
+
 fn ids(ranked: &[RankedInput]) -> Vec<&str> {
     ranked.iter().map(|r| r.input.id.as_str()).collect()
+}
+
+fn owned_ids(ranked: &[RankedInput]) -> Vec<String> {
+    ranked.iter().map(|r| r.input.id.clone()).collect()
 }

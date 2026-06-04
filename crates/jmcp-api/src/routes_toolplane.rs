@@ -89,6 +89,71 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn call_tool_route_rejects_unknown_capability() {
+        let error = call_tool(
+            State(test_state()),
+            Path("does.not.exist".to_owned()),
+            Json(ToolCallRequest {
+                input: json!({}),
+                reason: None,
+                lease_holder: None,
+                idempotency_key: None,
+            }),
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(error.0, StatusCode::BAD_REQUEST);
+        assert!(error.1.contains("unknown capability"));
+    }
+
+    #[tokio::test]
+    async fn dry_run_tool_route_reports_dry_run_ready_observation() {
+        let Json(value) = dry_run_tool(
+            State(test_state()),
+            Path("veox.status".to_owned()),
+            Json(ToolCallRequest {
+                input: json!({}),
+                reason: None,
+                lease_holder: None,
+                idempotency_key: None,
+            }),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(value["status"], "dry_run_ready");
+    }
+
+    #[tokio::test]
+    async fn call_tool_route_reports_completed_observation() {
+        let Json(value) = call_tool(
+            State(test_state()),
+            Path("veox.status".to_owned()),
+            Json(ToolCallRequest {
+                input: json!({}),
+                reason: None,
+                lease_holder: None,
+                idempotency_key: None,
+            }),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(value["status"], "completed");
+    }
+
+    #[tokio::test]
+    async fn execute_plan_route_rejects_unknown_plan() {
+        let error = execute_plan(State(test_state()), Path(Uuid::new_v4()))
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.0, StatusCode::BAD_REQUEST);
+        assert!(error.1.contains("plan not found"));
+    }
+
+    #[tokio::test]
     async fn plan_stream_route_returns_sse_response() {
         let state = test_state();
         let Json(value) = create_plan(

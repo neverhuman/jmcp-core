@@ -231,6 +231,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn zyal_manifest_route_rejects_unknown_id() {
+        let error = zyal_manifest(State(test_state()), Path("missing".to_owned()))
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.0, StatusCode::BAD_REQUEST);
+        assert!(error.1.contains("unknown autonomous action"));
+    }
+
+    #[tokio::test]
+    async fn run_zyal_manifest_route_rejects_unknown_id() {
+        let error = run_zyal_manifest(
+            State(test_state()),
+            Path("missing".to_owned()),
+            Json(AutonomousActionOverrides::default()),
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(error.0, StatusCode::BAD_REQUEST);
+        assert!(error.1.contains("unknown autonomous action"));
+    }
+
+    #[tokio::test]
     async fn zyal_manifest_routes_catalog_plan_and_run() {
         let state = test_state();
         let Json(catalog) = zyal_manifests(State(state.clone())).await.unwrap();

@@ -137,6 +137,36 @@ async fn send_voice_surfaces_api_rejection() {
 }
 
 #[tokio::test]
+async fn download_voice_without_file_path_is_api_error() {
+    // getFile succeeds but the result carries no `file_path`, so there is nothing
+    // to download. download_voice must surface an Api error naming the gap rather
+    // than fetch a bogus URL.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 8192];
+            let _ = stream.read(&mut buf);
+            let body = br#"{"ok":true,"result":{"file_id":"VOICE1"}}"#;
+            let header = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(header.as_bytes());
+            let _ = stream.write_all(body);
+        }
+    });
+    let err = client_for(&format!("http://{addr}"))
+        .download_voice("VOICE1")
+        .await
+        .expect_err("a getFile result with no file_path must error");
+    assert!(
+        matches!(err, crate::TelegramApprovalError::Api(ref message) if message.contains("no file_path")),
+        "expected an Api error naming the missing file_path, got: {err}"
+    );
+}
+
+#[tokio::test]
 async fn download_file_rejection_does_not_leak_bot_token() {
     // The file-download URL embeds the bot token (.../bot<TOKEN>/...). A non-2xx
     // must surface as a status-only error, never the token-bearing reqwest URL.

@@ -279,6 +279,49 @@ async fn dispatch_completes_bounded_full_auto_zyal_work_order() {
 }
 
 #[tokio::test]
+async fn dispatch_skips_unroutable_bounded_zyal_before_writing_policy_audit() {
+    // R4 audit-before-claim ordering: the holder check runs before
+    // record_bounded_zyal_policy_allow, so an unroutable bounded full-auto zyal
+    // work order is skipped without minting any plan/observation/escalation.
+    let state = AppState::new(SqliteStore::in_memory().unwrap());
+    let work_order = state
+        .submit_autonomous_action(
+            "cache-reduction-validity-check",
+            AutonomousActionOverrides::default(),
+        )
+        .unwrap();
+    let executor = StubExecutor::new(None, Outcome::Evidence);
+    let saw_lease = executor.saw_valid_lease.clone();
+
+    let report = state
+        .dispatch_microtasks_once(&executor, Duration::minutes(5))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        report,
+        DispatchReport {
+            completed: 0,
+            failed: 0,
+            skipped: 1
+        }
+    );
+    assert!(
+        !saw_lease.load(Ordering::SeqCst),
+        "an unroutable kind is never leased or executed"
+    );
+    assert_eq!(
+        state.work_order(work_order.id).unwrap().unwrap().status,
+        WorkOrderStatus::Submitted,
+        "an unroutable bounded zyal order is left for a later run, not failed"
+    );
+    // The policy audit runs only after the holder check, so nothing was recorded.
+    assert!(toolplane_records(&state, "plans").is_empty());
+    assert!(toolplane_records(&state, "observations").is_empty());
+    assert!(toolplane_records(&state, "escalations").is_empty());
+}
+
+#[tokio::test]
 async fn dispatch_ignores_user_submitted_zyal_work_order() {
     let state = AppState::new(SqliteStore::in_memory().unwrap());
     let signer = LocalSigner::load_or_create_default().unwrap();
