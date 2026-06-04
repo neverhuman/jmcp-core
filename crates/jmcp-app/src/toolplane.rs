@@ -1,16 +1,19 @@
 use chrono::{Duration, Utc};
 use jmcp_domain::{
     AskKind, AskRequest, AskResponse, CapabilityCard, MemoryPromotionState, MemoryProposal,
-    MemoryQuery, MemoryRecord, PlanDAG, PlanEdge, PlanNode, PlanRequest, PlanStatus,
-    PlanStepStatus, ProcessObservation, RiskTier, SideEffectClass, ToolCallMode, ToolCallPlan,
-    ToolCallRequest, ToolCallStatus, ToolObservation,
+    MemoryQuery, MemoryRecord, PlanDAG, PlanRequest, PlanStatus, PlanStepStatus,
+    ProcessObservation, SideEffectClass, ToolCallMode, ToolCallPlan, ToolCallRequest,
+    ToolCallStatus, ToolObservation,
 };
 use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::{AppError, AppResult, AppState};
+#[path = "toolplane_planner.rs"]
+mod planner;
 #[path = "toolplane_support.rs"]
 mod support;
+use planner::build_plan_dag;
 use support::*;
 
 impl AppState {
@@ -106,57 +109,8 @@ impl AppState {
     }
 
     pub fn create_plan(&self, request: PlanRequest) -> AppResult<PlanDAG> {
-        if request.objective.trim().is_empty() {
-            return Err(AppError::State(
-                "plan objective must not be empty".to_owned(),
-            ));
-        }
-        let now = Utc::now();
-        let risk_tier = request.risk_tier.unwrap_or(RiskTier::R1);
-        let steps = if request.steps.is_empty() {
-            vec!["Frame objective and collect evidence".to_owned()]
-        } else {
-            request.steps
-        };
-        let nodes = steps
-            .iter()
-            .enumerate()
-            .map(|(idx, step)| PlanNode {
-                id: format!("step-{}", idx + 1),
-                title: step.clone(),
-                capability_id: None,
-                risk_tier,
-                status: PlanStepStatus::Ready,
-                requires_approval: risk_tier.requires_approval_gate(),
-                depends_on: if idx == 0 {
-                    Vec::new()
-                } else {
-                    vec![format!("step-{idx}")]
-                },
-            })
-            .collect::<Vec<_>>();
-        let edges = (1..steps.len())
-            .map(|idx| PlanEdge {
-                from: format!("step-{idx}"),
-                to: format!("step-{}", idx + 1),
-            })
-            .collect::<Vec<_>>();
-        let plan = PlanDAG {
-            id: Uuid::new_v4(),
-            title: if request.title.trim().is_empty() {
-                "JMCP governed plan".to_owned()
-            } else {
-                request.title
-            },
-            objective: request.objective,
-            status: PlanStatus::Ready,
-            risk_tier,
-            nodes,
-            edges,
-            evidence: vec![evidence("plan.created", "jmcp://plans/local")],
-            created_at: now,
-            updated_at: now,
-        };
+        let capabilities = self.list_capabilities()?;
+        let plan = build_plan_dag(request, &capabilities)?;
         self.store
             .lock()
             .expect("store lock")
@@ -340,6 +294,8 @@ impl AppState {
             replay_safe: mode == ToolCallMode::DryRun
                 || capability.side_effects == SideEffectClass::ReadOnly,
             idempotency_key: request.idempotency_key,
+            plan_id: None,
+            plan_node_id: None,
             status,
             created_at: Utc::now(),
         };
@@ -374,6 +330,8 @@ impl AppState {
             } else {
                 None
             },
+            plan_id: plan.plan_id,
+            plan_node_id: plan.plan_node_id.clone(),
             observed_at: Utc::now(),
         };
         let store = self.store.lock().expect("store lock");

@@ -160,6 +160,10 @@ pub struct ToolCallPlan {
     pub lease_required: bool,
     pub replay_safe: bool,
     pub idempotency_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_node_id: Option<String>,
     pub status: ToolCallStatus,
     pub created_at: DateTime<Utc>,
 }
@@ -177,6 +181,10 @@ pub struct ToolObservation {
     pub redacted: bool,
     pub replay_safe: bool,
     pub diagnostic_class: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_node_id: Option<String>,
     pub observed_at: DateTime<Utc>,
 }
 

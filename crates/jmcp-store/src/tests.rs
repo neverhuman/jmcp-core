@@ -256,6 +256,8 @@ fn projects_toolplane_records_and_replays() {
         lease_required: false,
         replay_safe: true,
         idempotency_key: Some("test".to_owned()),
+        plan_id: Some(Uuid::parse_str("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb").unwrap()),
+        plan_node_id: Some("ask".to_owned()),
         status: ToolCallStatus::DryRunReady,
         created_at: anchor,
     };
@@ -274,6 +276,8 @@ fn projects_toolplane_records_and_replays() {
         redacted: true,
         replay_safe: true,
         diagnostic_class: None,
+        plan_id: Some(Uuid::parse_str("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb").unwrap()),
+        plan_node_id: Some("ask".to_owned()),
         observed_at: anchor,
     };
     let plan = PlanDAG {

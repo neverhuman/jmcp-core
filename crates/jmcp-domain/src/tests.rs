@@ -194,6 +194,8 @@ fn toolplane_records_serialize_in_camel_case() {
         lease_required: false,
         replay_safe: true,
         idempotency_key: Some("unit".to_owned()),
+        plan_id: Some(Uuid::parse_str("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa").unwrap()),
+        plan_node_id: Some("node-1".to_owned()),
         status: ToolCallStatus::DryRunReady,
         created_at: Utc::now(),
     };
@@ -206,6 +208,8 @@ fn toolplane_records_serialize_in_camel_case() {
     assert_eq!(card_json["riskTier"], "r0");
     assert!(call_json.get("capabilityId").is_some());
     assert!(call_json.get("idempotencyKey").is_some());
+    assert_eq!(call_json["planId"], "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+    assert_eq!(call_json["planNodeId"], "node-1");
 }
 
 #[test]

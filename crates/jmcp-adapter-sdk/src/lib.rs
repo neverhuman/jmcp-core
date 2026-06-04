@@ -422,6 +422,8 @@ mod tests {
             lease_required: false,
             replay_safe: true,
             idempotency_key: None,
+            plan_id: None,
+            plan_node_id: None,
             status: ToolCallStatus::Planned,
             created_at,
         };
