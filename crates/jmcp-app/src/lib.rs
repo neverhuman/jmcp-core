@@ -14,6 +14,9 @@ mod tests;
 mod agent_bus_escalation;
 mod approval_flow;
 mod autonomous_actions;
+mod brain_capsule;
+mod brain_persona;
+mod brain_reasoner;
 mod control_plane;
 mod control_plane_samples;
 mod dispatch;
@@ -24,6 +27,7 @@ mod state_runtime;
 mod toolplane;
 mod toolplane_effects;
 mod voice_brain;
+mod voice_brain_session;
 mod zyal_manifests;
 
 use jmcp_attention::{AttentionPolicy, DefaultAttentionPolicy};
@@ -38,6 +42,7 @@ use thiserror::Error;
 use jcp_core::{Envelope, LocalSigner};
 
 pub use approval_flow::{local_actor, telegram_actor, telegram_approver};
+pub use brain_reasoner::{BrainReasoner, JekkoReasoner, ScriptedReasoner};
 pub use control_plane_samples::{
     attention_inbox_sample, incident_records_sample, inventory_cards_sample, memory_records_sample,
     promotion_decisions_sample, voice_sessions_sample,
