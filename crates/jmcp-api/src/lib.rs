@@ -15,6 +15,7 @@ mod routes_reachability;
 mod routes_runtime;
 mod routes_toolplane;
 mod routes_voice;
+mod routes_voice_brain;
 mod universe;
 mod universe_helpers;
 mod universe_scoring;

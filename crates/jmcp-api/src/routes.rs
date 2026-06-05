@@ -1,7 +1,7 @@
 use crate::{
     jitux::*, routes_actions::*, routes_agents::*, routes_approvals::*, routes_extra::*,
     routes_finetune::*, routes_jailgun::*, routes_reachability::*, routes_toolplane::*,
-    routes_voice::*,
+    routes_voice::*, routes_voice_brain::*,
 };
 use axum::{
     extract::{Path, State},
@@ -123,6 +123,18 @@ pub fn router(state: AppState) -> Router {
             get(voice_lexicon).put(replace_voice_lexicon),
         )
         .route("/voice/metrics", get(voice_metrics))
+        .route("/voice/brain/sessions", post(create_brain_session))
+        .route("/voice/brain/sessions/:id", get(get_brain_session))
+        .route("/voice/brain/sessions/:id/turns", post(run_brain_turn))
+        .route(
+            "/voice/brain/sessions/:id/stream",
+            get(brain_session_stream),
+        )
+        .route(
+            "/voice/brain/persona",
+            get(list_personas).post(propose_persona),
+        )
+        .route("/voice/brain/persona/:id/promote", post(promote_persona))
         .route(
             "/voice-text",
             get(voice_sessions).post(record_voice_session),

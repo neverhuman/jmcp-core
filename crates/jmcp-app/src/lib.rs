@@ -15,6 +15,7 @@ mod agent_bus_escalation;
 mod approval_flow;
 mod autonomous_actions;
 mod brain_capsule;
+mod brain_loop;
 mod brain_persona;
 mod brain_reasoner;
 mod control_plane;
@@ -42,6 +43,7 @@ use thiserror::Error;
 use jcp_core::{Envelope, LocalSigner};
 
 pub use approval_flow::{local_actor, telegram_actor, telegram_approver};
+pub use brain_loop::{LatencyLedger, LoopEvent, VoiceBrainLoop, VoiceInput};
 pub use brain_reasoner::{BrainReasoner, JekkoReasoner, ScriptedReasoner};
 pub use control_plane_samples::{
     attention_inbox_sample, incident_records_sample, inventory_cards_sample, memory_records_sample,

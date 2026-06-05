@@ -165,6 +165,15 @@ impl AppState {
         }
     }
 
+    /// Run one turn against the live, env-configured jnoccio reasoner.
+    ///
+    /// Convenience over [`AppState::run_brain_turn`] for the API surface; the
+    /// offline tests drive `run_brain_turn` directly with a scripted reasoner.
+    pub fn run_brain_turn_live(&self, session_id: Uuid, user_input: &str) -> AppResult<BrainTurn> {
+        let reasoner = crate::brain_reasoner::JekkoReasoner::from_env();
+        self.run_brain_turn(session_id, user_input, &reasoner)
+    }
+
     /// The active persona: the most recently updated promoted capsule, if any.
     pub(crate) fn active_persona(&self) -> AppResult<Option<PersonaCapsule>> {
         let mut promoted: Vec<PersonaCapsule> = self

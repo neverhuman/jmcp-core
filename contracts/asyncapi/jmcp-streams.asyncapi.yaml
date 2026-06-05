@@ -152,6 +152,24 @@ channels:
       agentBusEvent:
         $ref: '#/components/messages/AgentBusEvent'
 
+  brainSessionStream:
+    address: /voice/brain/sessions/{id}/stream
+    title: Live voice-brain session WebSocket
+    description: >
+      WebSocket channel (HTTP upgrade) for a voice-brain session. Each completed
+      turn is published to the agent-bus under the session id and forwarded here
+      as a JSON AgentBusEvent (a `voice` kind referencing the turn).
+      Source: routes_voice_brain.rs brain_session_stream() / forward_session().
+    parameters:
+      id:
+        description: Voice-brain session id (the bus subscription key).
+    bindings:
+      ws:
+        method: GET
+    messages:
+      agentBusEvent:
+        $ref: '#/components/messages/AgentBusEvent'
+
 operations:
   receiveEvents:
     action: receive
@@ -208,6 +226,14 @@ operations:
       $ref: '#/channels/agentStream'
     messages:
       - $ref: '#/channels/agentStream/messages/agentBusEvent'
+
+  receiveBrainSessionEvents:
+    action: receive
+    title: Receive live voice-brain turn events over WebSocket
+    channel:
+      $ref: '#/channels/brainSessionStream'
+    messages:
+      - $ref: '#/channels/brainSessionStream/messages/agentBusEvent'
 
 components:
   messages:

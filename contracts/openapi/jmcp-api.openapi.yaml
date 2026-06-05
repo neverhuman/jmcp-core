@@ -1533,6 +1533,158 @@ paths:
         '500':
           $ref: '#/components/responses/PlainError'
 
+  /voice/brain/sessions:
+    post:
+      tags: [voice-brain]
+      operationId: createBrainSession
+      summary: Create a persistent, toolset-aware multi-turn voice-brain session.
+      responses:
+        '200':
+          description: The created session.
+          content:
+            application/json:
+              schema:
+                type: object
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /voice/brain/sessions/{id}:
+    get:
+      tags: [voice-brain]
+      operationId: getBrainSession
+      summary: Recall a voice-brain session's turns and memory.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The session with its ordered turns.
+          content:
+            application/json:
+              schema:
+                type: object
+        '404':
+          $ref: '#/components/responses/PlainError'
+
+  /voice/brain/sessions/{id}/turns:
+    post:
+      tags: [voice-brain]
+      operationId: runBrainTurn
+      summary: Run one live reasoning turn (toolset-aware, policy-gated tools).
+      description: >
+        Reasons over the accumulated session memory and the live capability
+        catalog via the env-configured jnoccio reasoner; any in-session tool call
+        is routed through JMCP's risk policy. The completed turn is also published
+        to the agent-bus under the session id for the live stream.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [transcript]
+              properties:
+                transcript:
+                  type: string
+      responses:
+        '200':
+          description: The recorded turn (answer + any gated tool calls).
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/PlainError'
+
+  /voice/brain/sessions/{id}/stream:
+    get:
+      tags: [voice-brain]
+      operationId: brainSessionStream
+      summary: WebSocket upgrade forwarding live turn events for a session.
+      description: >
+        HTTP upgrade to a WebSocket. Replays the retained backlog then forwards
+        live `AgentBusEvent`s for this session as JSON text messages. See
+        `contracts/asyncapi/jmcp-streams.asyncapi.yaml`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '101':
+          description: Switching Protocols (WebSocket upgrade).
+
+  /voice/brain/persona:
+    get:
+      tags: [voice-brain]
+      operationId: listBrainPersonas
+      summary: List voice-brain persona capsules.
+      responses:
+        '200':
+          description: Every persona capsule (proposed, promoted, retired).
+          content:
+            application/json:
+              schema:
+                type: object
+        '500':
+          $ref: '#/components/responses/PlainError'
+    post:
+      tags: [voice-brain]
+      operationId: proposeBrainPersona
+      summary: Capture a proposed (inert) persona capsule.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text, weight]
+              properties:
+                text:
+                  type: string
+                weight:
+                  type: number
+      responses:
+        '200':
+          description: The proposed persona capsule.
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/PlainError'
+
+  /voice/brain/persona/{id}/promote:
+    post:
+      tags: [voice-brain]
+      operationId: promoteBrainPersona
+      summary: Promote a persona capsule (records an R3 escalation for review).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The promoted persona capsule.
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/PlainError'
+
   /voice-text:
     get:
       tags: [process]
