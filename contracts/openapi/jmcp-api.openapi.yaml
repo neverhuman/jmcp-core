@@ -76,6 +76,42 @@ paths:
               schema:
                 type: string
 
+  /agents:
+    get:
+      tags: [agents]
+      operationId: listAgents
+      summary: List tapped agents with their live-stream backlog summaries.
+      description: >
+        One entry per agent the monitoring bus has observed, with the latest
+        sequence number and current retained backlog length. Source for the
+        `/agents/{id}/stream` websocket subscription keys.
+      responses:
+        '200':
+          description: Summaries for every tapped agent.
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /agents/{id}/stream:
+    get:
+      tags: [agents]
+      operationId: agentStream
+      summary: WebSocket upgrade that replays then live-forwards agent events.
+      description: >
+        HTTP upgrade to a WebSocket. The retained backlog is replayed first, then
+        live `AgentBusEvent`s are forwarded as JSON text messages. See
+        `contracts/asyncapi/jmcp-streams.asyncapi.yaml` for the message contract.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '101':
+          description: Switching Protocols (WebSocket upgrade).
+
   /jitux/sessions:
     post:
       tags: [jitux]

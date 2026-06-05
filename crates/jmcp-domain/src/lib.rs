@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+pub mod agent_bus;
 mod approvals;
 mod control;
 mod errors;
@@ -16,6 +17,7 @@ mod jitux_tests;
 #[cfg(test)]
 mod tests;
 
+pub use agent_bus::*;
 pub use control::*;
 pub use errors::*;
 pub use jitux::*;

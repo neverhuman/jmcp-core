@@ -3,6 +3,7 @@ mod jitux;
 mod jitux_tests;
 mod routes;
 mod routes_actions;
+mod routes_agents;
 mod routes_approvals;
 mod routes_control_plane;
 mod routes_extra;

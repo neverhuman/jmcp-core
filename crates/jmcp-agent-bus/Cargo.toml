@@ -1,0 +1,13 @@
+[package]
+name = "jmcp-agent-bus"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+chrono.workspace = true
+jmcp-domain = { path = "../jmcp-domain" }
+tokio = { workspace = true, features = ["sync", "io-util", "process"] }
+
+[dev-dependencies]
+serde_json.workspace = true

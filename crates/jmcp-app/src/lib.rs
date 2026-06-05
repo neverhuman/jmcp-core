@@ -11,6 +11,7 @@ mod secret_redaction_tests;
 #[cfg(test)]
 mod tests;
 
+mod agent_bus_escalation;
 mod approval_flow;
 mod autonomous_actions;
 mod control_plane;

@@ -134,6 +134,24 @@ channels:
       agentSessionEventWs:
         $ref: '#/components/messages/AgentSessionEvent'
 
+  agentStream:
+    address: /agents/{id}/stream
+    title: Live agent-monitoring WebSocket
+    description: >
+      WebSocket channel (HTTP upgrade) for the live agent-monitoring bus (distinct
+      from the /agent-sessions replay channels). Replays the retained backlog then
+      forwards live AgentBusEvents as JSON text messages ordered by per-agent
+      `seq`. Source: routes_agents.rs agent_stream() / forward_agent().
+    parameters:
+      id:
+        description: Agent id (the bus subscription key).
+    bindings:
+      ws:
+        method: GET
+    messages:
+      agentBusEvent:
+        $ref: '#/components/messages/AgentBusEvent'
+
 operations:
   receiveEvents:
     action: receive
@@ -182,6 +200,14 @@ operations:
       $ref: '#/channels/agentSessionWs'
     messages:
       - $ref: '#/channels/agentSessionWs/messages/agentSessionEventWs'
+
+  receiveAgentEvents:
+    action: receive
+    title: Receive live agent events over WebSocket
+    channel:
+      $ref: '#/channels/agentStream'
+    messages:
+      - $ref: '#/channels/agentStream/messages/agentBusEvent'
 
 components:
   messages:
@@ -249,6 +275,14 @@ components:
           - $ref: '#/components/schemas/AgentSessionTerminal'
           - $ref: '#/components/schemas/StreamError'
 
+    AgentBusEvent:
+      name: agentBusEvent
+      title: agent.bus.event
+      summary: A single ordered event on the live agent-monitoring bus.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/AgentBusEvent'
+
   schemas:
     StreamError:
       type: object
@@ -257,6 +291,45 @@ components:
         error:
           type: string
           description: 'Concrete error message, e.g. "plan not found: <id>".'
+
+    # ---- Agent bus event (jmcp-domain/src/agent_bus.rs) — camelCase, kind tagged by `type` ----
+    AgentBusEvent:
+      type: object
+      description: One ordered event on the live agent-monitoring bus.
+      required: [agentId, runId, seq, emittedAt, kind]
+      properties:
+        agentId: { type: string }
+        runId: { type: string }
+        seq:
+          type: integer
+          format: int64
+          description: Per-agent monotonic sequence number assigned on publish.
+        emittedAt: { type: string, format: date-time }
+        kind:
+          oneOf:
+            - type: object
+              required: [type, stream, text]
+              properties:
+                type: { type: string, const: tty_chunk }
+                stream: { type: string, enum: [stdout, stderr] }
+                text: { type: string, description: ANSI-stripped, secret-redacted line. }
+            - type: object
+              required: [type, state]
+              properties:
+                type: { type: string, const: process_state }
+                state: { type: string, enum: [started, exited] }
+                exit_code: { type: integer, description: Present when state is exited. }
+            - type: object
+              required: [type, capability, status]
+              properties:
+                type: { type: string, const: tool_call }
+                capability: { type: string }
+                status: { type: string }
+            - type: object
+              required: [type, audio_id]
+              properties:
+                type: { type: string, const: voice }
+                audio_id: { type: string }
 
     EventLogEntry:
       type: object
