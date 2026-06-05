@@ -23,6 +23,12 @@ enum Commands {
     ContractDrift,
     ReleaseReadiness,
     CostBudget,
+    MockCoverage {
+        #[arg(long, default_value = "agent/coverage-sources.toml")]
+        config: PathBuf,
+        #[arg(long, default_value = "target/jankurai/coverage/mock-coverage.json")]
+        out: PathBuf,
+    },
     JankuraiSummary {
         input: PathBuf,
         output: PathBuf,
@@ -65,6 +71,7 @@ fn main() -> Result<()> {
         Commands::ContractDrift => contract::contract_drift(),
         Commands::ReleaseReadiness => receipts::release_readiness(),
         Commands::CostBudget => receipts::cost_budget(),
+        Commands::MockCoverage { config, out } => receipts::mock_coverage(&config, &out),
         Commands::JankuraiSummary { input, output } => jankurai::write_summary(&input, &output),
         Commands::JankuraiRatchet { baseline, current } => jankurai::compare(&baseline, &current),
         Commands::ArtifactSupportReceipts {

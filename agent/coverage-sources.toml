@@ -1,0 +1,26 @@
+version = 1
+
+# Coverage / proof artifact sources parsed by `jankurai coverage audit`.
+# The mock coverage receipt is produced by `just coverage-proof`; it records
+# deterministic, local-only proof gates and the live lanes intentionally excluded
+# from the default coverage pass.
+
+[[source]]
+id = "jmcp-mock-coverage"
+kind = "jankurai_artifact"
+format = "generic-json-summary"
+mode = "required"
+owner = "agent"
+lane = "coverage-proof"
+artifacts = ["target/jankurai/coverage/mock-coverage.json"]
+applies_to = [
+  "agent/coverage-sources.toml",
+  "Justfile",
+  "crates/jmcp-ci-tools/**",
+  "crates/jmcp-api/**",
+  "crates/jmcp-app/**",
+  "apps/jmcp-speechd/**",
+  "apps/cockpit/**",
+  "apps/web/**",
+]
+rules = ["HLT-008-FALSE-GREEN-RISK"]
