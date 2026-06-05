@@ -9,9 +9,9 @@ use jmcp_domain::{
     AttentionPacket, CapabilityCard, DatasetManifest, EffectLedgerEntry, EscalationPacket,
     EvaluationRun, Evidence, FineTuneCandidate, IncidentRecord, InventoryCard, JailgunRegistration,
     Lease, MemoryContextPack, MemoryMaintenanceReport, MemoryProposal, MemoryQuarantineRecord,
-    MemoryRecord, ModelAdapterVersion, PlanDAG, ProcessObservation, PromotionDecision,
-    ReplayCheckpoint, ToolCallPlan, ToolObservation, VoiceLexiconEntry, VoiceSession,
-    VoiceTurnRecord, WorkOrder,
+    MemoryRecord, ModelAdapterVersion, PersonaCapsule, PlanDAG, ProcessObservation,
+    PromotionDecision, ReplayCheckpoint, ToolCallPlan, ToolObservation, VoiceBrainSession,
+    VoiceLexiconEntry, VoiceSession, VoiceTurnRecord, WorkOrder,
 };
 use rusqlite::params;
 use uuid::Uuid;
@@ -144,6 +144,18 @@ impl SqliteStore {
 
     pub fn record_voice_lexicon_entry(&self, entry: &VoiceLexiconEntry) -> StoreResult<()> {
         self.record_control_plane("voice_lexicon_entry", "voice.lexicon.recorded", entry)
+    }
+
+    pub fn record_voice_brain_session(&self, session: &VoiceBrainSession) -> StoreResult<()> {
+        self.record_control_plane(
+            "voice_brain_session",
+            "voice.brain.session.recorded",
+            session,
+        )
+    }
+
+    pub fn record_persona_capsule(&self, capsule: &PersonaCapsule) -> StoreResult<()> {
+        self.record_control_plane("persona_capsule", "voice.brain.persona.recorded", capsule)
     }
 
     pub fn record_fine_tune_candidate(&self, candidate: &FineTuneCandidate) -> StoreResult<()> {

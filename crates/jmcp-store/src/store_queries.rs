@@ -3,9 +3,9 @@ use jmcp_domain::{
     AttentionPacket, CapabilityCard, DatasetManifest, EffectLedgerEntry, EscalationPacket,
     EvaluationRun, Evidence, FineTuneCandidate, IncidentRecord, InventoryCard, JailgunRegistration,
     Lease, MemoryContextPack, MemoryMaintenanceReport, MemoryProposal, MemoryQuarantineRecord,
-    MemoryQuery, MemoryRecord, ModelAdapterVersion, PlanDAG, ProcessObservation, PromotionDecision,
-    ReplayCheckpoint, ToolCallPlan, ToolObservation, VoiceLexiconEntry, VoiceSession,
-    VoiceTurnRecord, WorkOrder,
+    MemoryQuery, MemoryRecord, ModelAdapterVersion, PersonaCapsule, PlanDAG, ProcessObservation,
+    PromotionDecision, ReplayCheckpoint, ToolCallPlan, ToolObservation, VoiceBrainSession,
+    VoiceLexiconEntry, VoiceSession, VoiceTurnRecord, WorkOrder,
 };
 use uuid::Uuid;
 
@@ -22,6 +22,22 @@ impl SqliteStore {
             "select data from work_orders where id = ?1",
             [id.to_string()],
         )
+    }
+
+    pub fn list_voice_brain_sessions(&self) -> StoreResult<Vec<VoiceBrainSession>> {
+        self.list_control_plane("voice_brain_session")
+    }
+
+    pub fn get_voice_brain_session(&self, id: Uuid) -> StoreResult<Option<VoiceBrainSession>> {
+        self.get_control_plane("voice_brain_session", &id.to_string())
+    }
+
+    pub fn list_persona_capsules(&self) -> StoreResult<Vec<PersonaCapsule>> {
+        self.list_control_plane("persona_capsule")
+    }
+
+    pub fn get_persona_capsule(&self, id: Uuid) -> StoreResult<Option<PersonaCapsule>> {
+        self.get_control_plane("persona_capsule", &id.to_string())
     }
 
     pub fn list_leases(&self) -> StoreResult<Vec<Lease>> {

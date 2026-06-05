@@ -10,6 +10,7 @@ mod errors;
 mod jitux;
 mod toolplane;
 mod voice_brain;
+mod voice_brain_session;
 mod work_order;
 
 #[cfg(test)]
@@ -23,6 +24,7 @@ pub use errors::*;
 pub use jitux::*;
 pub use toolplane::*;
 pub use voice_brain::*;
+pub use voice_brain_session::*;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum WorkOrderStatus {
