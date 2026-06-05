@@ -2,6 +2,7 @@ use jmcp_broker::JankuraiAudit;
 use jmcp_domain::CapabilityCard;
 use serde_json::json;
 use std::path::Path;
+use std::process::Command;
 
 use super::BrokerExecution;
 use crate::toolplane::support::evidence;
@@ -55,4 +56,72 @@ pub(super) fn execute_jankurai_report(capability: &CapabilityCard) -> BrokerExec
             )],
         ),
     }
+}
+
+pub(super) fn execute_jankurai_cli_surface(capability: &CapabilityCard) -> BrokerExecution {
+    let args = match capability.id.as_str() {
+        "jankurai.rules.list" => vec!["rules", "--help"],
+        "jankurai.lane.list" => vec!["lane", "--help"],
+        "jankurai.security.audit" => vec!["security", "--help"],
+        "jankurai.coverage.audit" => vec!["coverage", "--help"],
+        _ => {
+            return BrokerExecution::failed(
+                "runtime_not_wired",
+                json!({
+                    "accepted": false,
+                    "operation": capability.id,
+                    "reason": "no read-only Jankurai CLI surface is mapped for this capability",
+                }),
+                vec![evidence("jankurai.cli.missing", "jmcp://jankurai/cli")],
+            );
+        }
+    };
+    match Command::new("jankurai").args(&args).output() {
+        Ok(output) if output.status.success() => {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            BrokerExecution::completed(
+                json!({
+                    "accepted": true,
+                    "operation": capability.id,
+                    "command": format!("jankurai {}", args.join(" ")),
+                    "stdout": truncate(&stdout, 4000),
+                }),
+                vec![evidence("jankurai.cli", "jmcp://jankurai/cli")],
+            )
+        }
+        Ok(output) => {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            BrokerExecution::failed(
+                "jankurai_cli_failed",
+                json!({
+                    "accepted": false,
+                    "operation": capability.id,
+                    "command": format!("jankurai {}", args.join(" ")),
+                    "status": output.status.code(),
+                    "stderr": truncate(&stderr, 2000),
+                }),
+                vec![evidence("jankurai.cli.failed", "jmcp://jankurai/cli")],
+            )
+        }
+        Err(err) => BrokerExecution::failed(
+            "jankurai_cli_unavailable",
+            json!({
+                "accepted": false,
+                "operation": capability.id,
+                "reason": err.to_string(),
+            }),
+            vec![evidence("jankurai.cli.unavailable", "jmcp://jankurai/cli")],
+        ),
+    }
+}
+
+fn truncate(value: &str, max: usize) -> String {
+    if value.len() <= max {
+        return value.to_owned();
+    }
+    let end = (0..=max)
+        .rev()
+        .find(|index| value.is_char_boundary(*index))
+        .unwrap_or(0);
+    format!("{}...", &value[..end])
 }

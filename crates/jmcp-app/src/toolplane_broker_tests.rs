@@ -161,8 +161,9 @@ fn memory_query_invoke_returns_real_records_and_persists_observation() {
 }
 
 #[test]
-fn unwired_read_only_runtime_records_failed_observation() {
-    let state = test_state();
+fn jeryu_codegraph_runtime_records_completed_observation() {
+    let runtime = CannedRuntime::ok(runtime_outcome(json!({ "matches": ["toolplane"] })));
+    let state = test_state().with_runtime(runtime.clone());
 
     let observation = state
         .call_tool(
@@ -177,16 +178,17 @@ fn unwired_read_only_runtime_records_failed_observation() {
         )
         .unwrap();
 
-    assert_eq!(observation.status, ToolCallStatus::Failed);
+    assert_eq!(runtime.invocation_count(), 1);
     assert_eq!(
-        observation.diagnostic_class.as_deref(),
-        Some("runtime_not_wired")
+        runtime.last_call().expect("runtime reached").tool,
+        "jeryu.codegraph.query"
     );
-    assert_eq!(observation.output["accepted"], false);
+    assert_eq!(observation.status, ToolCallStatus::Completed);
+    assert_eq!(observation.output["result"]["matches"][0], "toolplane");
     assert!(observation
         .evidence
         .iter()
-        .any(|item| item.kind == "broker.runtime.missing"));
+        .any(|item| item.kind == "mcp.tools_call"));
     let calls = state.tool_calls().unwrap();
     assert_eq!(calls["observations"].as_array().unwrap().len(), 1);
     assert!(calls["escalations"].as_array().unwrap().is_empty());
@@ -220,8 +222,12 @@ fn high_risk_capability_is_denied_before_provider_execution() {
 }
 
 #[test]
-fn plan_execution_fails_at_unwired_codegraph_runtime() {
-    let state = test_state();
+fn plan_execution_fails_at_unreachable_codegraph_runtime() {
+    let runtime = CannedRuntime::err(BrokerError::Transport {
+        endpoint: "jeryu-mcp".to_owned(),
+        detail: "connection refused".to_owned(),
+    });
+    let state = test_state().with_runtime(runtime.clone());
     let plan = state
         .create_plan(PlanRequest {
             title: String::new(),
@@ -242,7 +248,7 @@ fn plan_execution_fails_at_unwired_codegraph_runtime() {
     assert_eq!(observations.len(), 2);
     assert!(observations
         .iter()
-        .any(|observation| observation["diagnosticClass"] == "runtime_not_wired"));
+        .any(|observation| observation["diagnosticClass"] == "runtime_unreachable"));
 }
 
 #[test]

@@ -1,7 +1,6 @@
-use chrono::Utc;
 use jmcp_domain::{
-    AskKind, AskRequest, AskResponse, CapabilityCard, PlanDAG, PlanRequest, ProcessObservation,
-    ToolCallRequest,
+    AgentSession, AgentSessionFrame, AskResponse, CapabilityCard, PlanDAG, PlanRequest,
+    ProcessObservation,
 };
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -9,6 +8,8 @@ use uuid::Uuid;
 use crate::{AppError, AppResult, AppState};
 #[path = "toolplane_approval.rs"]
 mod approval;
+#[path = "toolplane_ask_flow.rs"]
+mod ask_flow;
 #[path = "toolplane_broker.rs"]
 mod broker;
 #[cfg(test)]
@@ -19,6 +20,8 @@ mod calls;
 #[cfg(test)]
 #[path = "toolplane_conformance_tests.rs"]
 mod conformance_tests;
+#[path = "toolplane_discovery.rs"]
+mod discovery;
 #[path = "toolplane_execution.rs"]
 mod execution;
 #[cfg(test)]
@@ -41,8 +44,9 @@ mod stream;
 mod support;
 #[path = "toolplane_veox.rs"]
 mod veox;
+use ask_flow::live_research_enabled;
 use planner::build_plan_dag;
-pub(crate) use runtime::default_jeryu_mcp_runtime;
+pub(crate) use runtime::{default_jeryu_mcp_runtime, default_jnoccio_mcp_runtime};
 use stream::{plan_stream_events_from_parts, tuple_events};
 use support::*;
 
@@ -64,7 +68,13 @@ impl AppState {
     }
 
     pub fn refresh_capabilities(&self) -> AppResult<Vec<CapabilityCard>> {
-        let cards = builtin_capabilities();
+        let mut cards = builtin_capabilities();
+        for card in self.zyal_manifest_capabilities()? {
+            merge_capability(&mut cards, card);
+        }
+        for card in self.discovered_mcp_capabilities() {
+            merge_capability(&mut cards, card);
+        }
         let store = self.store.lock().expect("store lock");
         for card in &cards {
             store.record_capability_card(card)?;
@@ -87,47 +97,6 @@ impl AppState {
             "observations": store.list_tool_observations()?,
             "escalations": store.list_escalation_packets()?,
         }))
-    }
-
-    pub fn ask(&self, request: AskRequest, forced_kind: Option<AskKind>) -> AppResult<AskResponse> {
-        if request.question.trim().is_empty() {
-            return Err(AppError::State("ask question must not be empty".to_owned()));
-        }
-        let kind = forced_kind.or(request.kind).unwrap_or(AskKind::General);
-        let route = ask_route(kind, &request.question);
-        let observation = self.dry_run_tool(
-            &route.primary,
-            ToolCallRequest {
-                input: json!({
-                    "question": request.question,
-                    "subject": request.subject,
-                    "context": request.context,
-                }),
-                reason: Some("ask route proof".to_owned()),
-                lease_holder: None,
-                idempotency_key: None,
-                approval_work_order_id: None,
-            },
-        )?;
-        let evidence = vec![evidence(
-            "ask.route",
-            &format!("jmcp://capability/{}", route.primary),
-        )];
-        let response = AskResponse {
-            id: Uuid::new_v4(),
-            request,
-            route: route.clone(),
-            answer: ask_answer(kind, &route),
-            confidence: "routing-evidence-only".to_owned(),
-            observations: vec![observation],
-            evidence,
-            created_at: Utc::now(),
-        };
-        self.store
-            .lock()
-            .expect("store lock")
-            .record_ask_response(&response)?;
-        Ok(response)
     }
 
     pub fn list_plans(&self) -> AppResult<Vec<PlanDAG>> {
@@ -196,5 +165,56 @@ impl AppState {
             .expect("store lock")
             .record_process_observation(observation)?;
         Ok(observation.clone())
+    }
+
+    pub fn list_agent_sessions(&self) -> AppResult<Vec<AgentSession>> {
+        Ok(self
+            .store
+            .lock()
+            .expect("store lock")
+            .list_agent_sessions()?)
+    }
+
+    pub fn record_agent_session(&self, session: &AgentSession) -> AppResult<AgentSession> {
+        self.store
+            .lock()
+            .expect("store lock")
+            .record_agent_session(session)?;
+        Ok(session.clone())
+    }
+
+    pub fn record_agent_session_frame(
+        &self,
+        frame: &AgentSessionFrame,
+    ) -> AppResult<AgentSessionFrame> {
+        let store = self.store.lock().expect("store lock");
+        if store.get_agent_session(frame.session_id)?.is_none() {
+            return Err(AppError::State(format!(
+                "agent session not found: {}",
+                frame.session_id
+            )));
+        }
+        store.record_agent_session_frame(frame)?;
+        Ok(frame.clone())
+    }
+
+    pub fn agent_session_stream_events(&self, id: Uuid) -> AppResult<Vec<(String, Value)>> {
+        let store = self.store.lock().expect("store lock");
+        let session = store
+            .get_agent_session(id)?
+            .ok_or_else(|| AppError::State(format!("agent session not found: {id}")))?;
+        let frames = store.list_agent_session_frames(id)?;
+        let mut events = vec![("jmcp.agent.session.snapshot".to_owned(), json!(session))];
+        for frame in frames {
+            events.push(("jmcp.agent.session.frame".to_owned(), json!(frame)));
+        }
+        events.push((
+            "jmcp.agent.session.terminal".to_owned(),
+            json!({
+                "sessionId": session.id,
+                "status": session.status,
+            }),
+        ));
+        Ok(events)
     }
 }

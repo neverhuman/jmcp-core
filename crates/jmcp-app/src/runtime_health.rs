@@ -20,7 +20,7 @@ pub(crate) fn jeryu_health() -> AdapterHealth {
         };
     }
 
-    for url in ["http://127.0.0.1:8799", "http://127.0.0.1:8787"] {
+    for url in ["http://127.0.0.1:8787", "http://127.0.0.1:8799"] {
         if health_for_url(url) == HealthLevel::Nominal {
             return AdapterHealth {
                 name: "jeryu".to_owned(),

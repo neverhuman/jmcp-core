@@ -361,7 +361,7 @@ fn veox_import_r4_is_denied_before_runtime() {
 }
 
 // ---------------------------------------------------------------------------
-// Group 4 — Unwired read-only transports: Failed with runtime_not_wired.
+// Group 4 — Unwired or disabled read-only transports fail closed.
 // ---------------------------------------------------------------------------
 
 fn assert_runtime_not_wired(capability_id: &str, input: serde_json::Value) {
@@ -381,20 +381,20 @@ fn assert_runtime_not_wired(capability_id: &str, input: serde_json::Value) {
 }
 
 #[test]
-fn jeryu_codegraph_query_unwired_records_failed() {
-    assert_runtime_not_wired("jeryu.codegraph.query", json!({ "question": "where?" }));
-}
-
-#[test]
 fn jeryu_ci_evidence_unwired_records_failed() {
     assert_runtime_not_wired("jeryu.ci.evidence", json!({ "run": "latest" }));
 }
 
 #[test]
-fn jekko_reason_r1_unwired_records_failed() {
-    // jekko.reason is R1 (auto-allowed) so it reaches the execute path, where it
-    // falls through to runtime_not_wired rather than being denied.
-    assert_runtime_not_wired("jekko.reason", json!({ "prompt": "reason" }));
+fn jekko_reason_is_live_gated_by_default() {
+    let state = test_state();
+    let observation = invoke(&state, "jekko.reason", json!({ "prompt": "reason" }));
+    assert_eq!(observation.status, ToolCallStatus::Denied);
+    assert_eq!(
+        observation.diagnostic_class.as_deref(),
+        Some("live_research_disabled")
+    );
+    assert_eq!(count_escalations(&state), 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -414,6 +414,26 @@ fn jeryu_system_snapshot_with_spy_success_completes_with_runtime_result() {
     assert_eq!(observation.diagnostic_class, None);
     assert_eq!(observation.output["runtime"], "mcp");
     assert_eq!(observation.output["result"]["host"], "loopback");
+}
+
+#[test]
+fn jeryu_codegraph_query_with_spy_success_uses_codegraph_tool() {
+    let runtime = SpyRuntime::ok(snapshot_outcome(json!({ "matches": ["broker"] })));
+    let state = test_state().with_runtime(runtime.clone());
+    let observation = invoke(
+        &state,
+        "jeryu.codegraph.query",
+        json!({ "query": "where is broker execution wired?" }),
+    );
+    assert_eq!(runtime.invocation_count(), 1);
+    let last = runtime.last_call().expect("runtime reached");
+    assert_eq!(last.tool, "jeryu.codegraph.query");
+    assert_eq!(
+        last.arguments,
+        json!({ "query": "where is broker execution wired?" })
+    );
+    assert_eq!(observation.status, ToolCallStatus::Completed);
+    assert_eq!(observation.output["result"]["matches"][0], "broker");
 }
 
 #[test]
@@ -617,14 +637,35 @@ fn every_builtin_capability_has_conformance_coverage() {
         "jmcp.plan.create",
         "jmcp.memory.query",
         "jmcp.memory.propose",
+        "jmcp.memory.extract",
+        "jmcp.memory.validate",
+        "jmcp.memory.contradiction-check",
         "jmcp.process.observe",
+        "jmcp.agent.sessions",
+        "jmcp.kafka.outbox",
         "local.pty.observe",
         "jeryu.codegraph.query",
+        "jeryu.code.symbols.search",
+        "jeryu.code.definition",
+        "jeryu.code.references",
+        "jeryu.code.impact",
+        "jeryu.code.crate.reverse_deps",
         "jeryu.system.snapshot",
         "jeryu.ci.evidence",
         "jankurai.proof.audit",
         "jankurai.risk.repair-plan",
+        "jankurai.rules.list",
+        "jankurai.lane.list",
+        "jankurai.security.audit",
+        "jankurai.coverage.audit",
         "jekko.reason",
+        "jekko.worker.run",
+        "jekko.context_pack",
+        "jekko.quota_status",
+        "jekko.model_roster",
+        "jekko.job.status",
+        "jekko.job.result",
+        "jekko.job.artifact",
         "zyal.run",
         "jailgun.run",
         "veox.submit",

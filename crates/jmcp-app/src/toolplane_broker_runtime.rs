@@ -1,4 +1,4 @@
-use jmcp_broker::{BrokerError, McpCall, RuntimeOutcome};
+use jmcp_broker::{BrokerError, McpCall, RuntimeOutcome, ToolRuntime};
 use jmcp_domain::CapabilityCard;
 use serde_json::{json, Value};
 
@@ -12,7 +12,7 @@ use crate::AppState;
 pub(super) fn execute_mcp_capability(
     state: &AppState,
     capability: &CapabilityCard,
-    upstream_tool: &str,
+    upstream_tool: String,
     input: Value,
 ) -> BrokerExecution {
     let arguments = if input.is_object() || input.is_null() {
@@ -20,19 +20,52 @@ pub(super) fn execute_mcp_capability(
     } else {
         json!({ "value": input })
     };
-    let call = McpCall::new(upstream_tool, arguments);
-    let runtime = state.runtime.clone();
+    let call = McpCall::new(upstream_tool.clone(), arguments);
+    let runtime = mcp_runtime_for_capability(state, capability);
     match invoke_runtime_blocking(runtime, call) {
         Ok(outcome) => BrokerExecution::from_runtime_outcome(&capability.id, outcome),
-        Err(err) => runtime_unreachable(capability, upstream_tool, &err),
+        Err(err) => runtime_unreachable(capability, &upstream_tool, &err),
     }
 }
 
 /// Resolve a JMCP capability id to the upstream jeryu-mcp wire tool it brokers.
-pub(super) fn mcp_upstream_tool(capability_id: &str) -> Option<&'static str> {
+pub(super) fn mcp_upstream_tool(capability_id: &str) -> Option<String> {
     match capability_id {
-        "jeryu.system.snapshot" => Some("jeryu.get_system_snapshot"),
+        "jeryu.system.snapshot" => Some("jeryu.get_system_snapshot".to_owned()),
+        "jeryu.ci.evidence" => None,
+        "jeryu.codegraph.query"
+        | "jeryu.code.symbols.search"
+        | "jeryu.code.definition"
+        | "jeryu.code.references"
+        | "jeryu.code.impact"
+        | "jeryu.code.crate.reverse_deps" => Some(capability_id.to_owned()),
+        "jekko.reason" | "jekko.worker.run" => Some("worker_run".to_owned()),
+        "jekko.context_pack" => Some("context_pack".to_owned()),
+        "jekko.quota_status" => Some("quota_status".to_owned()),
+        "jekko.model_roster" => Some("model_roster".to_owned()),
+        "jekko.job.status" => Some("job_status".to_owned()),
+        "jekko.job.result" => Some("job_result".to_owned()),
+        "jekko.job.artifact" => Some("job_artifact".to_owned()),
+        id if id.starts_with("jnoccio.") => id.strip_prefix("jnoccio.").map(str::to_owned),
+        id if id.starts_with("jekko.") && id.contains('_') => {
+            id.strip_prefix("jekko.").map(str::to_owned)
+        }
+        id if id.starts_with("jeryu.") => Some(id.to_owned()),
         _ => None,
+    }
+}
+
+fn mcp_runtime_for_capability(
+    state: &AppState,
+    capability: &CapabilityCard,
+) -> std::sync::Arc<dyn ToolRuntime> {
+    if matches!(capability.provider.as_str(), "jekko" | "jnoccio")
+        || capability.id.starts_with("jekko.")
+        || capability.id.starts_with("jnoccio.")
+    {
+        std::sync::Arc::new(crate::toolplane::default_jnoccio_mcp_runtime())
+    } else {
+        state.runtime.clone()
     }
 }
 

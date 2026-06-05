@@ -18,6 +18,7 @@ mod state_records;
 mod state_runtime;
 mod toolplane;
 mod toolplane_effects;
+mod voice_brain;
 mod zyal_manifests;
 
 use jmcp_attention::{AttentionPolicy, DefaultAttentionPolicy};

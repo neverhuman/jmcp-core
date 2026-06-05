@@ -14,7 +14,7 @@ mod runtime;
 #[path = "toolplane_broker_support.rs"]
 mod support;
 
-use jankurai_report::execute_jankurai_report;
+use jankurai_report::{execute_jankurai_cli_surface, execute_jankurai_report};
 use runtime::{execute_mcp_capability, mcp_upstream_tool, runtime_not_wired};
 use support::{invalid_input, memory_query_from_input, provider_error};
 
@@ -127,6 +127,9 @@ impl AppState {
         match capability.id.as_str() {
             "jmcp.capabilities.refresh" => self.execute_capability_refresh(),
             "jmcp.memory.query" => self.execute_memory_query(input),
+            "jmcp.memory.validate" => self.execute_memory_validate(input),
+            "jmcp.agent.sessions" => self.execute_agent_sessions(),
+            "jmcp.kafka.outbox" => self.execute_kafka_outbox(),
             "jmcp.process.observe" | "local.pty.observe" => self.execute_process_observe(),
             "jmcp.plan.create" => self.execute_plan_create(input),
             "jmcp.ask" => self.execute_ask(input, None),
@@ -135,6 +138,20 @@ impl AppState {
             "veox.results" => execute_veox_results(),
             "jankurai.proof.audit" | "jankurai.risk.repair-plan" => {
                 execute_jankurai_report(capability)
+            }
+            "jankurai.rules.list"
+            | "jankurai.lane.list"
+            | "jankurai.security.audit"
+            | "jankurai.coverage.audit" => execute_jankurai_cli_surface(capability),
+            id if capability.provider == "jekko"
+                && !super::live_research_enabled()
+                && (id == "jekko.reason" || id.contains("worker")) =>
+            {
+                BrokerExecution::denied_for(
+                    capability,
+                    "live Jekko/Jnoccio research is disabled; set JMCP_ENABLE_LIVE_RESEARCH=1 to allow this read-only worker call",
+                    "live_research_disabled",
+                )
             }
             id => match mcp_upstream_tool(id) {
                 Some(tool) => execute_mcp_capability(self, capability, tool, input),
@@ -179,6 +196,69 @@ impl AppState {
             ),
             Err(err) => provider_error("memory.query", err),
         }
+    }
+
+    fn execute_memory_validate(&self, input: Value) -> BrokerExecution {
+        BrokerExecution::completed(
+            json!({
+                "accepted": true,
+                "operation": "memory.validate",
+                "input": input,
+                "promotionAuthority": "jmcp",
+                "checks": [
+                    "source-evidence-present",
+                    "quarantine-before-promotion",
+                    "jeryu-code-facts-before-code-memory",
+                    "jankurai-proof-before-standards-memory"
+                ],
+                "directPromotionAllowed": false
+            }),
+            vec![evidence("memory.validation.policy", "jmcp://memory/policy")],
+        )
+    }
+
+    fn execute_agent_sessions(&self) -> BrokerExecution {
+        match self.list_agent_sessions() {
+            Ok(sessions) => BrokerExecution::completed(
+                json!({
+                    "accepted": true,
+                    "operation": "agent.sessions",
+                    "count": sessions.len(),
+                    "sessions": sessions,
+                }),
+                vec![evidence("agent.sessions", "jmcp://agent-sessions")],
+            ),
+            Err(err) => provider_error("agent.sessions", err),
+        }
+    }
+
+    fn execute_kafka_outbox(&self) -> BrokerExecution {
+        let brokers = std::env::var("JMCP_KAFKA_BROKERS")
+            .ok()
+            .filter(|value| !value.trim().is_empty());
+        let topic_prefix = std::env::var("JMCP_KAFKA_TOPIC_PREFIX")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| "jmcp".to_owned());
+        BrokerExecution::completed(
+            json!({
+                "accepted": true,
+                "operation": "kafka.outbox",
+                "configured": brokers.is_some(),
+                "brokers": brokers.as_deref().map(|_| "<configured>"),
+                "topicPrefix": topic_prefix,
+                "sourceOfTruth": "sqlite-event-log",
+                "bridgeMode": "optional-redacted-mirror",
+                "topics": [
+                    "jmcp.events",
+                    "jmcp.agent.sessions",
+                    "jmcp.tool.calls",
+                    "jmcp.process.observations",
+                    "jmcp.memory.events"
+                ]
+            }),
+            vec![evidence("kafka.outbox.policy", "jmcp://kafka/outbox")],
+        )
     }
 
     fn execute_process_observe(&self) -> BrokerExecution {
