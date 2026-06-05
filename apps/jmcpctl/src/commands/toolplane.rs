@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{bail, Result};
 use serde_json::{json, Value};
 
 use crate::{MemoryCommand, PlanCommand, ToolCommand, ZyalCommand};
@@ -56,6 +56,20 @@ pub(super) async fn run_tools(
     command: ToolCommand,
 ) -> Result<()> {
     match command {
+        ToolCommand::List => {
+            let value = get_json(client, server, "/capabilities?refresh=true").await?;
+            print_json(&value)?;
+        }
+        ToolCommand::Inspect { id } => {
+            let tools = get_json(client, server, "/capabilities").await?;
+            let Some(items) = tools.as_array() else {
+                bail!("capability list response was not an array");
+            };
+            let Some(tool) = items.iter().find(|item| item["id"] == id) else {
+                bail!("tool not found: {id}");
+            };
+            print_json(tool)?;
+        }
         ToolCommand::DryRun { id, input, reason } => {
             let input: Value = serde_json::from_str(&input)?;
             let value = post_json(
@@ -67,12 +81,22 @@ pub(super) async fn run_tools(
             .await?;
             print_json(&value)?;
         }
-        ToolCommand::Call { id, input, reason } => {
+        ToolCommand::Call {
+            id,
+            input,
+            reason,
+            dry_run,
+        } => {
             let input: Value = serde_json::from_str(&input)?;
+            let path = if dry_run {
+                format!("/tools/{id}/dry-run")
+            } else {
+                format!("/tools/{id}/call")
+            };
             let value = post_json(
                 client,
                 server,
-                &format!("/tools/{id}/call"),
+                &path,
                 &json!({ "input": input, "reason": reason }),
             )
             .await?;

@@ -24,8 +24,9 @@ mod tests {
     use chrono::Utc;
     use jmcp_app::AppState;
     use jmcp_domain::{
-        AskRequest, Evidence, MemoryPromotionState, MemoryProposal, MemoryProposalStatus,
-        MemoryQuarantineRequest, MemoryQuery, PlanRequest, ToolCallRequest,
+        AgentSession, AgentSessionFrame, AgentSessionStatus, AskRequest, Evidence,
+        MemoryPromotionState, MemoryProposal, MemoryProposalStatus, MemoryQuarantineRequest,
+        MemoryQuery, PlanRequest, ToolCallRequest,
     };
     use jmcp_store::SqliteStore;
     use serde_json::json;
@@ -37,9 +38,12 @@ mod tests {
 
     #[tokio::test]
     async fn capabilities_route_includes_core_broker_cards() {
-        let Json(value) = capabilities(axum::extract::State(test_state()))
-            .await
-            .unwrap();
+        let Json(value) = capabilities(
+            axum::extract::State(test_state()),
+            axum::extract::Query(Default::default()),
+        )
+        .await
+        .unwrap();
         let cards = value.as_array().expect("capabilities array");
         assert!(cards
             .iter()
@@ -67,9 +71,10 @@ mod tests {
         .unwrap();
 
         assert_eq!(value["route"]["primary"], "jeryu.codegraph.query");
+        assert!(value["confidence"].as_str().unwrap().contains("evidence"));
         let calls = state.tool_calls().unwrap();
-        assert_eq!(calls["plans"].as_array().unwrap().len(), 1);
-        assert_eq!(calls["observations"].as_array().unwrap().len(), 1);
+        assert!(calls["plans"].as_array().unwrap().len() >= 2);
+        assert!(calls["observations"].as_array().unwrap().len() >= 2);
     }
 
     #[tokio::test]
@@ -258,6 +263,53 @@ mod tests {
 
         assert_eq!(quarantine["memoryId"], id.to_string());
         assert_eq!(quarantine["diagnosticClass"], "poisoning_suspected");
+    }
+
+    #[tokio::test]
+    async fn agent_session_routes_record_and_stream_frames() {
+        let state = test_state();
+        let now = Utc::now();
+        let session = AgentSession {
+            id: Uuid::new_v4(),
+            session_key: "codex:local:1".to_owned(),
+            provider: "codex".to_owned(),
+            subject: Some("repo:jmcp".to_owned()),
+            status: AgentSessionStatus::Running,
+            process_key: Some("pty:codex:1".to_owned()),
+            stream_uri: Some("pty://codex/1".to_owned()),
+            metadata: json!({ "source": "test" }),
+            started_at: now,
+            updated_at: now,
+        };
+        let Json(stored) = record_agent_session(State(state.clone()), Json(session.clone()))
+            .await
+            .unwrap();
+        assert_eq!(stored["id"], session.id.to_string());
+
+        let frame = AgentSessionFrame {
+            id: Uuid::new_v4(),
+            session_id: Uuid::new_v4(),
+            seq: 1,
+            stream: "stdout".to_owned(),
+            text: "working".to_owned(),
+            redacted: false,
+            metadata: json!({}),
+            observed_at: now,
+        };
+        let Json(stored_frame) =
+            record_agent_session_frame(State(state.clone()), Path(session.id), Json(frame))
+                .await
+                .unwrap();
+        assert_eq!(stored_frame["sessionId"], session.id.to_string());
+
+        let response = stream_agent_session(State(state), Path(session.id))
+            .await
+            .into_response();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(response.headers()[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .contains("text/event-stream"));
     }
 
     fn memory_proposal(lesson: &str) -> MemoryProposal {

@@ -50,6 +50,10 @@ enum Command {
         #[arg(long)]
         now: bool,
     },
+    Probe {
+        #[command(subcommand)]
+        command: ProbeCommand,
+    },
     Capabilities {
         #[arg(long)]
         refresh: bool,
@@ -135,6 +139,10 @@ enum PlanCommand {
 
 #[derive(Debug, Subcommand)]
 enum ToolCommand {
+    List,
+    Inspect {
+        id: String,
+    },
     DryRun {
         id: String,
         #[arg(long, default_value = "{}")]
@@ -148,7 +156,14 @@ enum ToolCommand {
         input: String,
         #[arg(long)]
         reason: Option<String>,
+        #[arg(long)]
+        dry_run: bool,
     },
+}
+
+#[derive(Debug, Subcommand)]
+enum ProbeCommand {
+    All,
 }
 
 #[derive(Debug, Subcommand)]

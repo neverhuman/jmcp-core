@@ -1,6 +1,6 @@
 use crate::{
-    jitux::*, routes_actions::*, routes_approvals::*, routes_extra::*, routes_jailgun::*,
-    routes_toolplane::*,
+    jitux::*, routes_actions::*, routes_approvals::*, routes_extra::*, routes_finetune::*,
+    routes_jailgun::*, routes_reachability::*, routes_toolplane::*, routes_voice::*,
 };
 use axum::{
     extract::{Path, State},
@@ -18,6 +18,8 @@ use uuid::Uuid;
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
+        .route("/healthz", get(healthz))
+        .route("/metrics", get(metrics))
         .route("/jitux/sessions", post(create_jitux_session))
         .route("/jitux/sessions/:id/stream", get(jitux_session_stream))
         .route("/jitux/sessions/:id/ws", get(jitux_session_ws))
@@ -26,6 +28,12 @@ pub fn router(state: AppState) -> Router {
         .route("/control-plane", get(control_plane))
         .route("/capabilities", get(capabilities))
         .route("/capabilities/refresh", post(refresh_capabilities))
+        .route("/toolplane/readiness", get(toolplane_readiness))
+        .route("/mcp/:backend/tools", get(mcp_backend_tools))
+        .route(
+            "/mcp/:backend/tools/:tool/call",
+            post(mcp_backend_tool_call),
+        )
         .route("/tools/:id/dry-run", post(dry_run_tool))
         .route("/tools/:id/approval-request", post(request_tool_approval))
         .route("/tools/:id/call", post(call_tool))
@@ -63,6 +71,18 @@ pub fn router(state: AppState) -> Router {
             "/process-observations",
             get(process_observations).post(record_process_observation),
         )
+        .route(
+            "/agent-sessions",
+            get(agent_sessions).post(record_agent_session),
+        )
+        .route(
+            "/agent-sessions/:id/frames",
+            post(record_agent_session_frame),
+        )
+        .route("/agent-sessions/:id/stream", get(stream_agent_session))
+        .route("/agent-sessions/:id/ws", get(ws_agent_session))
+        .route("/streams/status", get(streams_status))
+        .route("/streams/producers", get(streams_producers))
         .route("/fleet-board", get(fleet_board))
         .route("/microtasks", get(microtasks))
         .route("/microtasks/queue", get(microtask_queue))
@@ -92,6 +112,14 @@ pub fn router(state: AppState) -> Router {
             "/voice-sessions",
             get(voice_sessions).post(record_voice_session),
         )
+        .route("/voice/turns", get(voice_turns).post(submit_voice_turn))
+        .route("/voice/turns/:id", get(voice_turn))
+        .route("/voice/turns/:id/corrections", post(correct_voice_turn))
+        .route(
+            "/voice/lexicon",
+            get(voice_lexicon).put(replace_voice_lexicon),
+        )
+        .route("/voice/metrics", get(voice_metrics))
         .route(
             "/voice-text",
             get(voice_sessions).post(record_voice_session),
@@ -117,6 +145,12 @@ pub fn router(state: AppState) -> Router {
             get(memory_records).post(record_memory_record),
         )
         .route("/memory", get(memory_records).post(record_memory_record))
+        .route(
+            "/finetune/candidates",
+            get(fine_tune_candidates).post(record_fine_tune_candidate),
+        )
+        .route("/finetune/datasets/export", post(export_dataset_manifest))
+        .route("/finetune/kpis", get(fine_tune_kpis))
         .route(
             "/inventory-cards",
             get(inventory_cards).post(record_inventory_card),

@@ -8,7 +8,7 @@ mod toolplane;
 mod voice;
 
 use crate::doctor::doctor_env;
-use crate::{Args, Command, DoctorCommand};
+use crate::{Args, Command, DoctorCommand, ProbeCommand};
 
 use http::{get_json, post_json, print_json};
 use jailgun::run_jailgun;
@@ -75,6 +75,12 @@ pub(super) async fn run(args: Args) -> Result<()> {
             };
             print_json(&value)?;
         }
+        Command::Probe { command } => match command {
+            ProbeCommand::All => {
+                let value = get_json(&client, &server, "/toolplane/readiness").await?;
+                print_json(&value)?;
+            }
+        },
         Command::Capabilities { refresh } => {
             let value = if refresh {
                 post_json(&client, &server, "/capabilities/refresh", &json!({})).await?

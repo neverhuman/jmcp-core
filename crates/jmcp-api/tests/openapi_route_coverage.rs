@@ -243,6 +243,8 @@ fn asyncapi_documents_the_streaming_routes() {
     for address in [
         "/events",
         "/plans/{id}/stream",
+        "/agent-sessions/{id}/stream",
+        "/agent-sessions/{id}/ws",
         "/jitux/sessions/{sessionId}/stream",
         "/jitux/sessions/{sessionId}/ws",
     ] {

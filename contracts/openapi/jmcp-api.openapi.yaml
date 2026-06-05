@@ -25,6 +25,7 @@ tags:
   - name: ask
   - name: plans
   - name: process
+  - name: agents
   - name: approvals
   - name: memory
   - name: inventory
@@ -48,6 +49,32 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HealthResponse'
+
+  /healthz:
+    get:
+      tags: [health]
+      operationId: getHealthz
+      summary: Liveness, systems, adapter drill-down, and stream status.
+      responses:
+        '200':
+          description: Health envelope with drill-down status.
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /metrics:
+    get:
+      tags: [health]
+      operationId: getMetrics
+      summary: Prometheus-style local metrics.
+      responses:
+        '200':
+          description: Plain-text metrics.
+          content:
+            text/plain:
+              schema:
+                type: string
 
   /jitux/sessions:
     post:
@@ -192,6 +219,75 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/CapabilityCard'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /toolplane/readiness:
+    get:
+      tags: [capabilities]
+      operationId: getToolplaneReadiness
+      summary: Read-only capability graph readiness.
+      responses:
+        '200':
+          description: Toolplane readiness payload.
+          content:
+            application/json:
+              schema:
+                type: object
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /mcp/{backend}/tools:
+    get:
+      tags: [tools]
+      operationId: listMcpBackendTools
+      summary: List normalized tools for a backend/provider.
+      parameters:
+        - name: backend
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Capability cards for that backend.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CapabilityCard'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /mcp/{backend}/tools/{tool}/call:
+    post:
+      tags: [tools]
+      operationId: callMcpBackendTool
+      summary: Call a normalized backend tool through JMCP policy.
+      parameters:
+        - name: backend
+          in: path
+          required: true
+          schema: { type: string }
+        - name: tool
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ToolCallRequest'
+      responses:
+        '200':
+          description: Tool observation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ToolObservation'
+        '400':
+          $ref: '#/components/responses/PlainError'
         '500':
           $ref: '#/components/responses/PlainError'
 
@@ -742,6 +838,128 @@ paths:
         '500':
           $ref: '#/components/responses/PlainError'
 
+  /agent-sessions:
+    get:
+      tags: [agents]
+      operationId: listAgentSessions
+      summary: List normalized agent sessions.
+      responses:
+        '200':
+          description: Agent sessions.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AgentSession'
+        '500':
+          $ref: '#/components/responses/PlainError'
+    post:
+      tags: [agents]
+      operationId: recordAgentSession
+      summary: Record a normalized agent session snapshot.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentSession'
+      responses:
+        '200':
+          description: Stored agent session.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentSession'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /agent-sessions/{id}/frames:
+    post:
+      tags: [agents]
+      operationId: recordAgentSessionFrame
+      summary: Append one normalized stream frame to an agent session.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentSessionFrame'
+      responses:
+        '200':
+          description: Stored agent session frame.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentSessionFrame'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /agent-sessions/{id}/stream:
+    get:
+      tags: [agents]
+      operationId: streamAgentSession
+      summary: Replay an agent session as Server-Sent Events.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Agent session SSE stream.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+
+  /agent-sessions/{id}/ws:
+    get:
+      tags: [agents]
+      operationId: wsAgentSession
+      summary: Replay an agent session over WebSocket.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '101':
+          description: Switching Protocols (WebSocket upgrade).
+        '200':
+          description: WebSocket replay sends JSON text frames after upgrade.
+
+  /streams/status:
+    get:
+      tags: [events]
+      operationId: getStreamsStatus
+      summary: Report normalized JMCP stream topics and surfaces.
+      responses:
+        '200':
+          description: Stream status payload.
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /streams/producers:
+    get:
+      tags: [events]
+      operationId: getStreamsProducers
+      summary: Report configured stream producers and mirrors.
+      responses:
+        '200':
+          description: Producer configuration status.
+          content:
+            application/json:
+              schema:
+                type: object
+
   /fleet-board:
     get:
       tags: [control-plane]
@@ -1142,6 +1360,143 @@ paths:
         '500':
           $ref: '#/components/responses/PlainError'
 
+  /voice/turns:
+    get:
+      tags: [process]
+      operationId: listVoiceTurns
+      summary: List backend-owned voice turns.
+      responses:
+        '200':
+          description: Voice turn records.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+        '500':
+          $ref: '#/components/responses/PlainError'
+    post:
+      tags: [process]
+      operationId: submitVoiceTurn
+      summary: Submit a transcript to the backend voice brain service.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Stored voice turn with answer and route.
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/PlainError'
+
+  /voice/turns/{id}:
+    get:
+      tags: [process]
+      operationId: getVoiceTurn
+      summary: Get a backend-owned voice turn.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Voice turn record.
+          content:
+            application/json:
+              schema:
+                type: object
+        '404':
+          $ref: '#/components/responses/PlainError'
+
+  /voice/turns/{id}/corrections:
+    post:
+      tags: [process]
+      operationId: correctVoiceTurn
+      summary: Attach transcript correction labels to a voice turn.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Corrected voice turn.
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/PlainError'
+
+  /voice/lexicon:
+    get:
+      tags: [process]
+      operationId: getVoiceLexicon
+      summary: List project ASR/reasoning lexicon entries.
+      responses:
+        '200':
+          description: Lexicon entries.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+        '500':
+          $ref: '#/components/responses/PlainError'
+    put:
+      tags: [process]
+      operationId: replaceVoiceLexicon
+      summary: Store project ASR/reasoning lexicon entries.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                type: object
+      responses:
+        '200':
+          description: Stored lexicon entries.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+        '400':
+          $ref: '#/components/responses/PlainError'
+
+  /voice/metrics:
+    get:
+      tags: [process]
+      operationId: getVoiceMetrics
+      summary: Voice KPI summary.
+      responses:
+        '200':
+          description: Voice KPI payload.
+          content:
+            application/json:
+              schema:
+                type: object
+        '500':
+          $ref: '#/components/responses/PlainError'
+
   /voice-text:
     get:
       tags: [process]
@@ -1391,6 +1746,78 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MemoryRecord'
+        '500':
+          $ref: '#/components/responses/PlainError'
+
+  /finetune/candidates:
+    get:
+      tags: [memory]
+      operationId: listFineTuneCandidates
+      summary: List local fine-tune data candidates.
+      responses:
+        '200':
+          description: Fine-tune candidates.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+        '500':
+          $ref: '#/components/responses/PlainError'
+    post:
+      tags: [memory]
+      operationId: recordFineTuneCandidate
+      summary: Store a consent-aware fine-tune candidate.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Stored fine-tune candidate.
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/PlainError'
+
+  /finetune/datasets/export:
+    post:
+      tags: [memory]
+      operationId: exportFineTuneDataset
+      summary: Create a local dataset manifest from consented candidates.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Dataset manifest.
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/PlainError'
+
+  /finetune/kpis:
+    get:
+      tags: [memory]
+      operationId: getFineTuneKpis
+      summary: Fine-tune data factory KPI summary.
+      responses:
+        '200':
+          description: KPI payload.
+          content:
+            application/json:
+              schema:
+                type: object
         '500':
           $ref: '#/components/responses/PlainError'
 
@@ -2261,6 +2688,43 @@ components:
         startedAt:
           oneOf: [{ type: string, format: date-time }, { type: 'null' }]
         updatedAt: { type: string, format: date-time }
+
+    AgentSessionStatus:
+      type: string
+      enum: [starting, running, idle, waiting, completed, failed, cancelled]
+    AgentSession:
+      type: object
+      required: [id, sessionKey, provider, status, metadata, startedAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        sessionKey: { type: string }
+        provider: { type: string }
+        subject:
+          oneOf: [{ type: string }, { type: 'null' }]
+        status: { $ref: '#/components/schemas/AgentSessionStatus' }
+        processKey:
+          oneOf: [{ type: string }, { type: 'null' }]
+        streamUri:
+          oneOf: [{ type: string }, { type: 'null' }]
+        metadata:
+          type: object
+          additionalProperties: true
+        startedAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    AgentSessionFrame:
+      type: object
+      required: [id, sessionId, seq, stream, text, redacted, metadata, observedAt]
+      properties:
+        id: { type: string, format: uuid }
+        sessionId: { type: string, format: uuid }
+        seq: { type: integer, format: int64 }
+        stream: { type: string }
+        text: { type: string }
+        redacted: { type: boolean }
+        metadata:
+          type: object
+          additionalProperties: true
+        observedAt: { type: string, format: date-time }
 
     # ---- Voice / attention / inventory / promotion / incidents (jmcp-domain/src/control.rs) — camelCase ----
     VoiceRiskLevel:

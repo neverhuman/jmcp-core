@@ -1,17 +1,29 @@
 use crate::routes::{bad_request, internal_error};
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     Json,
 };
 use jmcp_app::AppState;
 use jmcp_domain::ToolCallRequest;
+use serde::Deserialize;
 use serde_json::{json, Value};
+
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct CapabilityQuery {
+    refresh: Option<bool>,
+}
 
 pub(crate) async fn capabilities(
     State(state): State<AppState>,
+    Query(query): Query<CapabilityQuery>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    let cards = state.list_capabilities().map_err(internal_error)?;
+    let cards = if query.refresh.unwrap_or(false) {
+        state.refresh_capabilities()
+    } else {
+        state.list_capabilities()
+    }
+    .map_err(internal_error)?;
     Ok(Json(json!(cards)))
 }
 

@@ -99,6 +99,41 @@ channels:
       jituxFrameWs:
         $ref: '#/components/messages/JituxFrame'
 
+  agentSessionStream:
+    address: /agent-sessions/{id}/stream
+    title: Agent session SSE stream
+    description: >
+      Server-Sent Events stream for a normalized JMCP agent session. Emits a
+      session snapshot, zero or more stream frames, and a terminal status event.
+      Source: routes_toolplane_process.rs stream_agent_session().
+    parameters:
+      id:
+        description: Agent session UUID.
+    bindings:
+      http:
+        type: response
+        statusCode: 200
+    messages:
+      agentSessionEvent:
+        $ref: '#/components/messages/AgentSessionEvent'
+
+  agentSessionWs:
+    address: /agent-sessions/{id}/ws
+    title: Agent session WebSocket replay
+    description: >
+      WebSocket channel (HTTP upgrade). The server sends one JSON text message
+      per normalized agent-session event, then the connection closes.
+      Source: routes_toolplane_process.rs ws_agent_session().
+    parameters:
+      id:
+        description: Agent session UUID.
+    bindings:
+      ws:
+        method: GET
+    messages:
+      agentSessionEventWs:
+        $ref: '#/components/messages/AgentSessionEvent'
+
 operations:
   receiveEvents:
     action: receive
@@ -131,6 +166,22 @@ operations:
       $ref: '#/channels/jituxSessionWs'
     messages:
       - $ref: '#/channels/jituxSessionWs/messages/jituxFrameWs'
+
+  receiveAgentSessionEvents:
+    action: receive
+    title: Receive normalized agent session events over SSE
+    channel:
+      $ref: '#/channels/agentSessionStream'
+    messages:
+      - $ref: '#/channels/agentSessionStream/messages/agentSessionEvent'
+
+  receiveAgentSessionWsEvents:
+    action: receive
+    title: Receive normalized agent session events over WebSocket
+    channel:
+      $ref: '#/channels/agentSessionWs'
+    messages:
+      - $ref: '#/channels/agentSessionWs/messages/agentSessionEventWs'
 
 components:
   messages:
@@ -186,6 +237,18 @@ components:
       payload:
         $ref: '#/components/schemas/JituxFrame'
 
+    AgentSessionEvent:
+      name: agentSessionEvent
+      title: jmcp.agent.session.*
+      summary: Agent session snapshot, frame, terminal status, or stream error.
+      contentType: application/json
+      payload:
+        oneOf:
+          - $ref: '#/components/schemas/AgentSession'
+          - $ref: '#/components/schemas/AgentSessionFrame'
+          - $ref: '#/components/schemas/AgentSessionTerminal'
+          - $ref: '#/components/schemas/StreamError'
+
   schemas:
     StreamError:
       type: object
@@ -207,6 +270,51 @@ components:
           format: int64
           description: Monotonic event id (cursor).
       additionalProperties: true
+
+    AgentSessionStatus:
+      type: string
+      enum: [starting, running, idle, waiting, completed, failed, cancelled]
+    AgentSession:
+      type: object
+      required: [id, sessionKey, provider, status, metadata, startedAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        sessionKey: { type: string }
+        provider: { type: string }
+        subject:
+          oneOf: [{ type: string }, { type: 'null' }]
+        status:
+          $ref: '#/components/schemas/AgentSessionStatus'
+        processKey:
+          oneOf: [{ type: string }, { type: 'null' }]
+        streamUri:
+          oneOf: [{ type: string }, { type: 'null' }]
+        metadata:
+          type: object
+          additionalProperties: true
+        startedAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    AgentSessionFrame:
+      type: object
+      required: [id, sessionId, seq, stream, text, redacted, metadata, observedAt]
+      properties:
+        id: { type: string, format: uuid }
+        sessionId: { type: string, format: uuid }
+        seq: { type: integer, format: int64 }
+        stream: { type: string }
+        text: { type: string }
+        redacted: { type: boolean }
+        metadata:
+          type: object
+          additionalProperties: true
+        observedAt: { type: string, format: date-time }
+    AgentSessionTerminal:
+      type: object
+      required: [sessionId, status]
+      properties:
+        sessionId: { type: string, format: uuid }
+        status:
+          $ref: '#/components/schemas/AgentSessionStatus'
 
     # ---- JITUX frame envelope (jmcp-domain/src/jitux.rs) — camelCase, tagged by `type` ----
     JituxFrameSource:
