@@ -1,0 +1,7 @@
+schema_version = 1
+repo = "jmcp-core"
+profile = "rust-workspace"
+default_branch = "main"
+ci_command = "bash ops/ci/pr-ci.sh"
+release_lane = "just release-readiness"
+

@@ -22,4 +22,5 @@ jmcp-domain = { path = "../../crates/jmcp-domain" }
 jmcp-store = { path = "../../crates/jmcp-store" }
 serde_json.workspace = true
 tokio.workspace = true
+tower-http.workspace = true
 uuid.workspace = true

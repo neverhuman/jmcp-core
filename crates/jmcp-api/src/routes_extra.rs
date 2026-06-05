@@ -1,9 +1,11 @@
 use crate::routes::internal_error;
 use crate::universe::compose_universe;
+use crate::{CONTRACT_HEADER, PUBLIC_HTTP_ROUTES, PUBLIC_STREAM_CHANNELS};
 use axum::{
-    extract::{Query, State},
-    http::StatusCode,
+    extract::{Path, Query, State},
+    http::{HeaderValue, StatusCode},
     response::sse::{Event, Sse},
+    response::IntoResponse,
     Json,
 };
 use jmcp_adapter_jeryu::{EcosystemSnapshot, HttpJeryuClient, JeryuEcosystem};
@@ -27,6 +29,77 @@ pub(crate) async fn voice_sessions(
 ) -> Result<Json<Value>, (axum::http::StatusCode, String)> {
     let sessions = state.voice_sessions().map_err(internal_error)?;
     Ok(Json(json!(sessions)))
+}
+
+pub(crate) async fn runtime(
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (axum::http::StatusCode, String)> {
+    let systems = state.systems();
+    let adapters = blocking_adapter_health(state.clone())
+        .await
+        .map_err(internal_error)?;
+    let replay = state.replay_summary().map_err(internal_error)?;
+
+    Ok(Json(json!({
+        "system": "JMCP",
+        "protocol": "JCP/1.0.0",
+        "transportProfile": "JPCM",
+        "authority": {
+            "approvals": "jmcp-core",
+            "toolPolicy": "jmcp-core",
+            "ledgers": "jmcp-core",
+            "durableTurnState": "jmcp-core"
+        },
+        "contract": {
+            "route": "/contract",
+            "header": "X-JMCP-Contract",
+            "value": CONTRACT_HEADER
+        },
+        "streams": {
+            "events": "/events",
+            "jituxSession": "/jitux/sessions/{id}/stream"
+        },
+        "systems": systems,
+        "serviceCards": state.service_cards(),
+        "workOrders": state.list_work_orders().map_err(internal_error)?,
+        "approvals": state.list_approvals().map_err(internal_error)?,
+        "approvalChallenges": state.list_approval_challenges().map_err(internal_error)?,
+        "voiceTurns": state.voice_sessions().map_err(internal_error)?,
+        "attentionPackets": state.attention_inbox().map_err(internal_error)?,
+        "memoryRecords": state.memory_records().map_err(internal_error)?,
+        "inventoryCards": state.inventory_cards().map_err(internal_error)?,
+        "incidents": state.incident_records().map_err(internal_error)?,
+        "adapters": adapters,
+        "replay": replay
+    })))
+}
+
+pub(crate) async fn contract() -> impl IntoResponse {
+    let mut response = Json(json!({
+        "system": "JMCP",
+        "protocol": "JCP/1.0.0",
+        "transportProfile": "JPCM",
+        "contractHeader": "X-JMCP-Contract",
+        "contractHeaderValue": CONTRACT_HEADER,
+        "routes": PUBLIC_HTTP_ROUTES,
+        "authorityRoutes": [
+            "/voice/turns",
+            "/voice/brain/approvals",
+            "/voice/brain/tool-policy",
+            "/voice/brain/ledgers",
+            "/voice/brain/turns/{id}"
+        ],
+        "streamChannels": PUBLIC_STREAM_CHANNELS,
+        "artifacts": {
+            "openapi": "contracts/openapi/jmcp-api.openapi.yaml",
+            "asyncapi": "contracts/asyncapi/jmcp-streams.asyncapi.yaml"
+        }
+    }))
+    .into_response();
+    response
+        .headers_mut()
+        .insert("X-JMCP-Contract", HeaderValue::from_static(CONTRACT_HEADER));
+    response
 }
 
 pub(crate) async fn record_voice_session(
@@ -176,6 +249,88 @@ pub(crate) async fn replay_now(
 ) -> Result<Json<Value>, (axum::http::StatusCode, String)> {
     let checkpoint = state.replay_from_events().map_err(internal_error)?;
     Ok(Json(json!(checkpoint)))
+}
+
+pub(crate) async fn voice_brain_tool_policy() -> Json<Value> {
+    Json(json!({
+        "authority": "jmcp-core",
+        "approvalRequiredFor": [
+            "durable_state_mutation",
+            "external_endpoint_call",
+            "user_visible_output_release",
+            "tool_execution"
+        ],
+        "browserMay": ["capture_microphone", "play_audio", "render_runtime_state"],
+        "browserMustNot": [
+            "approve_tool_calls",
+            "write_effect_ledgers",
+            "persist_durable_turn_state",
+            "bypass_jmcp_approval_policy"
+        ]
+    }))
+}
+
+pub(crate) async fn voice_brain_ledgers(
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (axum::http::StatusCode, String)> {
+    Ok(Json(json!({
+        "authority": "jmcp-core",
+        "effects": state.list_effects().map_err(internal_error)?,
+        "approvals": state.list_approvals().map_err(internal_error)?,
+        "replay": state.replay_summary().map_err(internal_error)?,
+        "turns": state.voice_sessions().map_err(internal_error)?
+    })))
+}
+
+pub(crate) async fn voice_brain_turn(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (axum::http::StatusCode, String)> {
+    let turns = state.voice_sessions().map_err(internal_error)?;
+    let turn = turns
+        .into_iter()
+        .find(|turn| turn.id.to_string() == id)
+        .ok_or((StatusCode::NOT_FOUND, format!("voice turn not found: {id}")))?;
+    Ok(Json(json!({
+        "authority": "jmcp-core",
+        "turn": turn
+    })))
+}
+
+pub(crate) async fn jitux_session_stream(
+    State(state): State<AppState>,
+    Path(session_id): Path<String>,
+) -> Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>> {
+    let mut tick = 0_u64;
+    let stream =
+        IntervalStream::new(tokio::time::interval(Duration::from_secs(1))).map(move |_| {
+            tick += 1;
+            let event_name = if tick == 1 {
+                "jitux.session.snapshot"
+            } else {
+                "jitux.session.heartbeat"
+            };
+            let payload = json!({
+                "sessionId": session_id,
+                "sequence": tick,
+                "event": event_name,
+                "authority": {
+                    "approvals": "jmcp-core",
+                    "toolPolicy": "jmcp-core",
+                    "ledgers": "jmcp-core",
+                    "durableTurnState": "jmcp-core"
+                },
+                "runtime": {
+                    "workOrders": state.list_work_orders().map(|items| items.len()).unwrap_or(0),
+                    "approvals": state.list_approvals().map(|items| items.len()).unwrap_or(0),
+                    "voiceTurns": state.voice_sessions().map(|items| items.len()).unwrap_or(0)
+                }
+            });
+            Ok(Event::default()
+                .event("jitux.frame")
+                .data(payload.to_string()))
+        });
+    Sse::new(stream)
 }
 
 pub(crate) async fn events(

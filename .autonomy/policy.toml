@@ -1,0 +1,6 @@
+schema_version = 1
+repo = "jmcp-core"
+mode = "pr_only"
+mutating_effects_require_approval = true
+public_ci_blocks_gpu = false
+

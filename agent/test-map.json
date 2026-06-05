@@ -120,10 +120,6 @@
       "command": "just fast",
       "purpose": "verify local Jeryu configuration stays routed"
     },
-    ".npmrc": {
-      "command": "just fast",
-      "purpose": "verify npm configuration stays routed"
-    },
     "README-jankurai-scaffold.md": {
       "command": "jankurai doctor --fail-on critical",
       "purpose": "verify scaffold marker does not hide missing control-plane files"
@@ -216,22 +212,6 @@
       "command": "just fast",
       "purpose": "verify app surfaces remain routed through the audit"
     },
-    "apps/web/": {
-      "command": "just ux-qa",
-      "purpose": "verify the rendered UX proof host and accessibility checks"
-    },
-    "packages/ux-qa/": {
-      "command": "just ux-qa",
-      "purpose": "verify the local Jankurai UX QA verifier and rendered evidence receipts"
-    },
-    "package-lock.json": {
-      "command": "just fast",
-      "purpose": "verify the npm lockfile stays routed"
-    },
-    "package.json": {
-      "command": "just fast",
-      "purpose": "verify the npm manifest stays routed"
-    },
     "rust-toolchain.toml": {
       "command": "just fast",
       "purpose": "verify the pinned Rust toolchain stays routed"
@@ -268,6 +248,14 @@
       "command": "jankurai audit . --mode advisory --json target/jankurai/repo-score.json --md target/jankurai/repo-score.md",
       "purpose": "advisory contract drift scan until project-specific contract checks exist"
     },
+    "contracts/openapi/jmcp-api.openapi.yaml": {
+      "command": "cargo test -p jmcp-api --test openapi_route_coverage --locked && just contract-drift",
+      "purpose": "verify the HTTP contract documents every public API route"
+    },
+    "contracts/asyncapi/jmcp-streams.asyncapi.yaml": {
+      "command": "cargo test -p jmcp-api --test openapi_route_coverage --locked && just contract-drift",
+      "purpose": "verify the streaming contract documents events and JITUX session frames"
+    },
     "paper/jmcp-v1-architecture-security-reproducibility.tex": {
       "command": "just score",
       "purpose": "verify the final paper source remains routed"
@@ -279,6 +267,10 @@
     "contracts/events/": {
       "command": "just contract-drift",
       "purpose": "verify event contract sources stay in the declared surface"
+    },
+    "crates/jmcp-api/tests/openapi_route_coverage.rs": {
+      "command": "cargo test -p jmcp-api --test openapi_route_coverage --locked",
+      "purpose": "verify route and stream contract coverage"
     },
     "agent/repo-score-baseline.json": {
       "command": "just score",

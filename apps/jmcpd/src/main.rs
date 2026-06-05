@@ -14,6 +14,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+use tower_http::services::{ServeDir, ServeFile};
 use uuid::Uuid;
 
 mod dispatch_loop;
@@ -136,8 +137,18 @@ async fn main() -> Result<()> {
             "telegramPoll": args.telegram_poll,
         }),
     );
-    axum::serve(listener, router(state)).await?;
+    let app = router_with_optional_cockpit_dist(state);
+    axum::serve(listener, app).await?;
     Ok(())
+}
+
+fn router_with_optional_cockpit_dist(state: AppState) -> axum::Router {
+    let api = router(state);
+    let Some(dist) = std::env::var_os("JMCP_COCKPIT_DIST").map(PathBuf::from) else {
+        return api;
+    };
+    let index = dist.join("index.html");
+    api.fallback_service(ServeDir::new(&dist).not_found_service(ServeFile::new(index)))
 }
 
 async fn telegram_poll_loop(

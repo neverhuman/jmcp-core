@@ -1,0 +1,40 @@
+# Contract zone: verified by just contract-drift. Source: jmcp-api streaming routes + jmcp-domain serde types. DO NOT EDIT WITHOUT ROUTE COVERAGE.
+asyncapi: 3.0.0
+info:
+  title: JMCP Core Streams
+  version: 1.0.0
+  summary: JCP/1.0.0 stream surfaces exposed by jmcp-core.
+channels:
+  runtimeEvents:
+    address: /events
+    messages:
+      runtimeEventBatch:
+        $ref: "#/components/messages/RuntimeEventBatch"
+  jituxSessionFrames:
+    address: /jitux/sessions/{id}/stream
+    parameters:
+      id:
+        description: JITUX session id.
+    messages:
+      jituxFrame:
+        $ref: "#/components/messages/JituxFrame"
+operations:
+  streamRuntimeEvents:
+    action: receive
+    channel:
+      $ref: "#/channels/runtimeEvents"
+  streamJituxSessionFrames:
+    action: receive
+    channel:
+      $ref: "#/channels/jituxSessionFrames"
+components:
+  messages:
+    RuntimeEventBatch:
+      payload:
+        type: array
+        items: { type: object }
+    JituxFrame:
+      payload:
+        type: object
+        required: [sessionId, sequence, event, authority, runtime]
+

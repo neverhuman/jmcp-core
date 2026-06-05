@@ -1,0 +1,29 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    env:
+      JMCP_STRICT_TOOLS: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+      - name: Fast checks
+        run: bash ops/ci/fast.sh
+      - name: Rust tests
+        run: cargo test --workspace --all-targets --locked
+      - name: Contract drift
+        run: bash ops/ci/contract-drift.sh
+      - name: Security evidence
+        run: bash ops/ci/security.sh
+

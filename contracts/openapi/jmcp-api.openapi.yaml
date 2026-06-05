@@ -1,0 +1,336 @@
+# Contract zone: verified by just contract-drift. Source: crates/jmcp-api/src/routes.rs + jmcp-domain/jcp-core serde types. DO NOT EDIT WITHOUT ROUTE COVERAGE.
+openapi: 3.1.0
+info:
+  title: JMCP Core API
+  version: 1.0.0
+  summary: JCP/1.0.0 runtime authority API for JMCP V1.
+servers:
+  - url: http://127.0.0.1:18877
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      responses:
+        "200": { description: Runtime health. }
+  /runtime:
+    get:
+      operationId: getRuntime
+      responses:
+        "200": { description: Authoritative runtime projection. }
+  /contract:
+    get:
+      operationId: getContract
+      responses:
+        "200":
+          description: Contract manifest.
+          headers:
+            X-JMCP-Contract:
+              schema: { type: string }
+  /systems:
+    get:
+      operationId: listSystems
+      responses:
+        "200": { description: Runtime systems. }
+  /microtasks:
+    get:
+      operationId: listMicrotasks
+      responses:
+        "200": { description: Deterministic microtask catalog. }
+  /microtasks/queue:
+    get:
+      operationId: listMicrotaskQueue
+      responses:
+        "200": { description: Queued microtask work orders. }
+  /microtasks/{id}/submit:
+    post:
+      operationId: submitMicrotask
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Signed work order. }
+  /autonomous-actions:
+    get:
+      operationId: listAutonomousActions
+      responses:
+        "200": { description: Full-auto action catalog. }
+  /autonomous-actions/{id}/submit:
+    post:
+      operationId: submitAutonomousAction
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Signed work order. }
+  /autonomous-actions/{id}/queue-microtasks:
+    post:
+      operationId: queueAutonomousActionMicrotasks
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Child work orders. }
+  /work-orders:
+    get:
+      operationId: listWorkOrders
+      responses:
+        "200": { description: Work orders. }
+    post:
+      operationId: submitEnvelope
+      responses:
+        "200": { description: Submitted work order. }
+  /work-orders/{id}:
+    get:
+      operationId: getWorkOrder
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Work order. }
+  /approvals:
+    get:
+      operationId: listApprovals
+      responses:
+        "200": { description: Approval records. }
+  /approval-challenges:
+    get:
+      operationId: listApprovalChallenges
+      responses:
+        "200": { description: Approval challenges. }
+    post:
+      operationId: createApprovalChallenge
+      responses:
+        "200": { description: Created approval challenge. }
+  /approvals/approve:
+    post:
+      operationId: approveToken
+      responses:
+        "200": { description: Approval decision outcome. }
+  /approvals/deny:
+    post:
+      operationId: denyToken
+      responses:
+        "200": { description: Approval decision outcome. }
+  /approvals/decisions:
+    post:
+      operationId: decideToken
+      responses:
+        "200": { description: Approval decision outcome. }
+  /leases:
+    get:
+      operationId: listLeases
+      responses:
+        "200": { description: Leases. }
+  /evidence:
+    get:
+      operationId: listEvidence
+      responses:
+        "200": { description: Evidence records. }
+  /voice-turns:
+    get:
+      operationId: listVoiceTurns
+      responses:
+        "200": { description: Durable voice turn records. }
+    post:
+      operationId: recordVoiceTurn
+      responses:
+        "200": { description: Recorded voice turn. }
+  /voice/turns:
+    get:
+      operationId: listVoiceAuthorityTurns
+      responses:
+        "200": { description: Durable voice turn records. }
+    post:
+      operationId: recordVoiceAuthorityTurn
+      responses:
+        "200": { description: Recorded voice turn. }
+  /voice/brain/approvals:
+    get:
+      operationId: listVoiceBrainApprovals
+      responses:
+        "200": { description: Core-owned approval records. }
+  /voice/brain/tool-policy:
+    get:
+      operationId: getVoiceBrainToolPolicy
+      responses:
+        "200": { description: Core-owned voice tool policy. }
+  /voice/brain/ledgers:
+    get:
+      operationId: getVoiceBrainLedgers
+      responses:
+        "200": { description: Core-owned effects and replay ledgers. }
+  /voice/brain/turns/{id}:
+    get:
+      operationId: getVoiceBrainTurn
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Durable voice turn. }
+  /voice-sessions:
+    get:
+      operationId: listVoiceSessions
+      responses:
+        "200": { description: Voice sessions. }
+    post:
+      operationId: recordVoiceSession
+      responses:
+        "200": { description: Recorded voice session. }
+  /voice-text:
+    get:
+      operationId: listVoiceText
+      responses:
+        "200": { description: Voice/text sessions. }
+    post:
+      operationId: recordVoiceText
+      responses:
+        "200": { description: Recorded voice/text session. }
+  /attention-packets:
+    get:
+      operationId: listAttentionPackets
+      responses:
+        "200": { description: Attention packets. }
+    post:
+      operationId: recordAttentionPacket
+      responses:
+        "200": { description: Recorded attention packet. }
+  /attention-inbox:
+    get:
+      operationId: listAttentionInbox
+      responses:
+        "200": { description: Attention inbox. }
+    post:
+      operationId: recordAttentionInboxPacket
+      responses:
+        "200": { description: Recorded attention packet. }
+  /attention:
+    get:
+      operationId: listAttention
+      responses:
+        "200": { description: Attention inbox. }
+    post:
+      operationId: recordAttention
+      responses:
+        "200": { description: Recorded attention packet. }
+  /memory-records:
+    get:
+      operationId: listMemoryRecords
+      responses:
+        "200": { description: Memory records. }
+    post:
+      operationId: recordMemoryRecord
+      responses:
+        "200": { description: Recorded memory record. }
+  /memory-proposals:
+    get:
+      operationId: listMemoryProposals
+      responses:
+        "200": { description: Memory records. }
+    post:
+      operationId: recordMemoryProposal
+      responses:
+        "200": { description: Recorded memory record. }
+  /memory:
+    get:
+      operationId: listMemory
+      responses:
+        "200": { description: Memory records. }
+    post:
+      operationId: recordMemory
+      responses:
+        "200": { description: Recorded memory record. }
+  /inventory-cards:
+    get:
+      operationId: listInventoryCards
+      responses:
+        "200": { description: Inventory cards. }
+    post:
+      operationId: recordInventoryCard
+      responses:
+        "200": { description: Recorded inventory card. }
+  /inventory:
+    get:
+      operationId: listInventory
+      responses:
+        "200": { description: Inventory cards. }
+    post:
+      operationId: recordInventory
+      responses:
+        "200": { description: Recorded inventory card. }
+  /promotion-decisions:
+    get:
+      operationId: listPromotionDecisions
+      responses:
+        "200": { description: Promotion decisions. }
+    post:
+      operationId: recordPromotionDecision
+      responses:
+        "200": { description: Recorded promotion decision. }
+  /universe:
+    get:
+      operationId: getUniverse
+      responses:
+        "200": { description: Composed universe projection. }
+  /incidents:
+    get:
+      operationId: listIncidents
+      responses:
+        "200": { description: Incident records. }
+    post:
+      operationId: recordIncident
+      responses:
+        "200": { description: Recorded incident. }
+  /adapters:
+    get:
+      operationId: listAdapters
+      responses:
+        "200": { description: Adapter health and service cards. }
+  /ecosystem:
+    get:
+      operationId: getEcosystem
+      responses:
+        "200": { description: Jeryu ecosystem snapshot. }
+  /effects:
+    get:
+      operationId: listEffects
+      responses:
+        "200": { description: Effect ledger. }
+  /replay:
+    get:
+      operationId: getReplay
+      responses:
+        "200": { description: Replay summary. }
+    post:
+      operationId: replayNow
+      responses:
+        "200": { description: Replay checkpoint. }
+  /events:
+    get:
+      operationId: streamEvents
+      responses:
+        "200": { description: Server-sent runtime events. }
+  /jitux/sessions/{id}/stream:
+    get:
+      operationId: streamJituxSession
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Server-sent JITUX session frames. }
+components:
+  schemas:
+    JsonValue:
+      description: JSON payload serialized from JMCP Rust domain types.
+

@@ -1,7 +1,7 @@
 use crate::routes_extra::*;
 use axum::{
     extract::{Path, State},
-    http::StatusCode,
+    http::{header, HeaderValue, Method, StatusCode},
     routing::{get, post},
     Json, Router,
 };
@@ -11,7 +11,7 @@ use jmcp_app::{local_actor, AppState, ApprovalDecisionError};
 use jmcp_domain::{ApprovalDecision, AutonomousActionOverrides, MicrotaskOverrides, SystemStatus};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use tower_http::cors::CorsLayer;
+use tower_http::cors::{AllowOrigin, CorsLayer};
 use uuid::Uuid;
 
 #[derive(Debug, Deserialize)]
@@ -37,6 +37,8 @@ struct ApprovalDecisionRequest {
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
+        .route("/runtime", get(runtime))
+        .route("/contract", get(contract))
         .route("/systems", get(systems))
         .route("/microtasks", get(microtasks))
         .route("/microtasks/queue", get(microtask_queue))
@@ -66,6 +68,18 @@ pub fn router(state: AppState) -> Router {
             "/voice-sessions",
             get(voice_sessions).post(record_voice_session),
         )
+        .route(
+            "/voice-turns",
+            get(voice_sessions).post(record_voice_session),
+        )
+        .route(
+            "/voice/turns",
+            get(voice_sessions).post(record_voice_session),
+        )
+        .route("/voice/brain/approvals", get(approvals))
+        .route("/voice/brain/tool-policy", get(voice_brain_tool_policy))
+        .route("/voice/brain/ledgers", get(voice_brain_ledgers))
+        .route("/voice/brain/turns/:id", get(voice_brain_turn))
         .route(
             "/voice-text",
             get(voice_sessions).post(record_voice_session),
@@ -113,8 +127,9 @@ pub fn router(state: AppState) -> Router {
         .route("/effects", get(effects))
         .route("/replay", get(replay).post(replay_now))
         .route("/events", get(events))
+        .route("/jitux/sessions/:id/stream", get(jitux_session_stream))
         .with_state(state)
-        .layer(CorsLayer::permissive())
+        .layer(cors_layer_from_env())
 }
 
 async fn health(State(state): State<AppState>) -> Json<Value> {
@@ -338,6 +353,30 @@ async fn blocking_systems(state: AppState) -> Result<Vec<SystemStatus>, anyhow::
     tokio::task::spawn_blocking(move || state.systems())
         .await
         .map_err(|err| anyhow::anyhow!("systems health task failed: {err}"))
+}
+
+fn cors_layer_from_env() -> CorsLayer {
+    let origins = std::env::var("JMCP_ALLOWED_ORIGINS")
+        .ok()
+        .into_iter()
+        .flat_map(|value| {
+            value
+                .split(',')
+                .map(str::trim)
+                .filter(|origin| !origin.is_empty())
+                .filter_map(|origin| origin.parse::<HeaderValue>().ok())
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+
+    if origins.is_empty() {
+        return CorsLayer::permissive();
+    }
+
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::list(origins))
+        .allow_methods([Method::GET, Method::POST])
+        .allow_headers([header::CONTENT_TYPE])
 }
 
 #[cfg(test)]
