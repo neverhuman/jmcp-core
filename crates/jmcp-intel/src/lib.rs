@@ -16,6 +16,7 @@
 //! ([`jmcp_now::ranking::normalized`]) so intel and the Mission Deck agree on what
 //! "high priority" means.
 
+mod global;
 mod item;
 mod query;
 mod registry;
@@ -23,6 +24,7 @@ mod scoring;
 mod snapshot;
 mod sources;
 
+pub use global::{fingertips, refresh, warm_snapshot};
 pub use item::{IntelAction, IntelCard, IntelItem, IntelMetric, IntelSourceDescriptor};
 pub use query::{IntelQuery, Lens, Scope};
 pub use registry::{default_registry, IntelContext, IntelRegistry, IntelSource};

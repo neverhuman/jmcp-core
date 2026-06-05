@@ -92,7 +92,34 @@ async fn run(args: Args) -> Result<()> {
     let state = AppState::new(store);
     start_telegram_poll(&args, state.clone())?;
     start_dispatcher(&args, state.clone());
+    start_intel(state.clone());
     serve_api(args, state).await
+}
+
+/// Keep the warm intel "fingertips" snapshot current so the voice-brain capsule
+/// reads it without rebuilding per turn. Primes once immediately, then refreshes
+/// on a cadence (`JMCP_INTEL_REFRESH_SECS`, default 15s). Refresh is infallible
+/// (sources degrade rather than error), so this loop has no failure exit.
+fn start_intel(state: AppState) {
+    tokio::spawn(async move {
+        jmcp_intel::refresh(state.clone()).await;
+        let interval = intel_refresh_interval();
+        loop {
+            tokio::time::sleep(interval).await;
+            jmcp_intel::refresh(state.clone()).await;
+        }
+    });
+}
+
+fn intel_refresh_interval() -> Duration {
+    let parsed = std::env::var("JMCP_INTEL_REFRESH_SECS")
+        .ok()
+        .and_then(|raw| raw.parse::<u64>().ok())
+        .filter(|secs| *secs > 0);
+    match parsed {
+        Some(secs) => Duration::from_secs(secs),
+        None => Duration::from_secs(15),
+    }
 }
 
 fn start_telegram_poll(args: &Args, state: AppState) -> Result<()> {

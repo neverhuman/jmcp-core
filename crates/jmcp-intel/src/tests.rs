@@ -59,3 +59,19 @@ fn empty_snapshot_is_stale_marked() {
     assert!(snap.domains.is_empty());
     assert!(snap.top_priorities.is_empty());
 }
+
+#[tokio::test]
+async fn refresh_builds_catalog_against_real_state() {
+    use jmcp_app::AppState;
+    use jmcp_store::SqliteStore;
+
+    let state = AppState::new(SqliteStore::in_memory().expect("in-memory store"));
+    let snapshot = crate::refresh(state).await;
+
+    assert!(!snapshot.catalog.is_empty(), "catalog lists registered subjects");
+    // A fresh store has no agent sessions: the agents domain is present but empty,
+    // and emits no degraded marker (it reads in-process state, not a backend).
+    let agents = snapshot.domains.get("agents");
+    assert_eq!(agents.map(Vec::len), Some(0));
+    assert!(snapshot.degraded.iter().all(|d| d.domain != "agents"));
+}

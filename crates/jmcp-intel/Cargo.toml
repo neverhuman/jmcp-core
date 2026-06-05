@@ -17,3 +17,4 @@ uuid.workspace = true
 
 [dev-dependencies]
 jmcp-store = { path = "../jmcp-store" }
+tokio.workspace = true

@@ -19,6 +19,7 @@ jmcp-api = { path = "../../crates/jmcp-api" }
 jmcp-app = { path = "../../crates/jmcp-app" }
 jmcp-approval-telegram = { path = "../../crates/jmcp-approval-telegram" }
 jmcp-domain = { path = "../../crates/jmcp-domain" }
+jmcp-intel = { path = "../../crates/jmcp-intel" }
 jmcp-store = { path = "../../crates/jmcp-store" }
 serde_json.workspace = true
 tokio.workspace = true
