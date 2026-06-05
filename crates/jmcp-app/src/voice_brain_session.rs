@@ -9,7 +9,7 @@
 
 use chrono::Utc;
 use jmcp_domain::{
-    BrainToolCall, BrainToolResult, BrainTurn, BrainTurnSummary, ObservationTags, PersonaCapsule,
+    BrainToolCall, BrainToolResult, BrainTurn, BrainTurnSummary, PersonaCapsule,
     PersonaPromotionState, ReasoningContext, ToolCallRequest, ToolCallStatus, ToolObservation,
     VoiceBrainSession,
 };
@@ -82,10 +82,10 @@ impl AppState {
 
         let mut tool_results: Vec<BrainToolResult> = Vec::new();
         let mut tool_calls: Vec<BrainToolCall> = Vec::new();
-        let mut answer = String::new();
-        let mut tags = ObservationTags::default();
 
-        loop {
+        // ReAct loop: reason, optionally run one gated tool, repeat up to the
+        // step cap. Break with the terminal response's answer/tags.
+        let (answer, tags) = loop {
             let ctx = ReasoningContext {
                 system_capsule: system_capsule.clone(),
                 history: history.clone(),
@@ -93,8 +93,6 @@ impl AppState {
                 tool_results: tool_results.clone(),
             };
             let response = reasoner.reason(&ctx)?;
-            answer = response.answer;
-            tags = response.tags;
 
             match response.tool_request {
                 Some(request) if tool_calls.len() < MAX_TOOL_STEPS => {
@@ -102,9 +100,9 @@ impl AppState {
                     tool_calls.push(call);
                     tool_results.push(result);
                 }
-                _ => break,
+                _ => break (response.answer, response.tags),
             }
-        }
+        };
 
         let turn = BrainTurn {
             id: Uuid::new_v4(),
