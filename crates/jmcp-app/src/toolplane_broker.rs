@@ -1,227 +1,26 @@
-use jmcp_broker::RuntimeOutcome;
-use jmcp_domain::{AskKind, AskRequest, CapabilityCard, Evidence, PlanRequest, ToolCallStatus};
+use jmcp_domain::{AskKind, AskRequest, CapabilityCard, PlanRequest};
 use serde_json::{json, Value};
 
 use crate::AppState;
 
-use super::support::{dry_run_output, evidence};
+use super::support::evidence;
 use super::veox::{execute_veox_results, execute_veox_status};
 
+#[path = "toolplane_broker_execution.rs"]
+mod execution;
 #[path = "toolplane_broker_jankurai.rs"]
 mod jankurai_report;
+#[path = "toolplane_broker_redaction.rs"]
+mod redaction;
 #[path = "toolplane_broker_runtime.rs"]
 mod runtime;
 #[path = "toolplane_broker_support.rs"]
 mod support;
 
+pub(super) use execution::BrokerExecution;
 use jankurai_report::{execute_jankurai_cli_surface, execute_jankurai_report};
 use runtime::{execute_mcp_capability, mcp_upstream_tool, runtime_not_wired};
 use support::{invalid_input, memory_query_from_input, provider_error};
-
-pub(super) struct BrokerExecution {
-    pub(super) status: ToolCallStatus,
-    pub(super) output: Value,
-    pub(super) evidence: Vec<Evidence>,
-    pub(super) redacted: bool,
-    pub(super) diagnostic_class: Option<String>,
-}
-
-impl BrokerExecution {
-    pub(super) fn dry_run(capability: &CapabilityCard) -> Self {
-        Self {
-            status: ToolCallStatus::DryRunReady,
-            output: dry_run_output(capability),
-            evidence: Vec::new(),
-            redacted: true,
-            diagnostic_class: None,
-        }
-    }
-
-    pub(super) fn denied(capability: &CapabilityCard) -> Self {
-        Self::denied_for(
-            capability,
-            "capability requires JMCP lease or explicit approval before invocation",
-            "approval_required",
-        )
-    }
-
-    pub(super) fn denied_for(
-        capability: &CapabilityCard,
-        reason: impl Into<String>,
-        diagnostic_class: impl Into<String>,
-    ) -> Self {
-        Self {
-            status: ToolCallStatus::Denied,
-            output: json!({
-                "accepted": false,
-                "reason": reason.into(),
-                "riskTier": capability.risk_tier,
-                "escalation": capability.escalation,
-            }),
-            evidence: vec![evidence("policy.gate", "jmcp://policy/escalation-model")],
-            redacted: true,
-            diagnostic_class: Some(diagnostic_class.into()),
-        }
-    }
-
-    pub(super) fn completed(output: Value, evidence: Vec<Evidence>) -> Self {
-        Self {
-            status: ToolCallStatus::Completed,
-            output,
-            evidence,
-            redacted: false,
-            diagnostic_class: None,
-        }
-    }
-
-    /// Map a runtime [`RuntimeOutcome`] into the same `BrokerExecution` shape the
-    /// internal providers produce. A provider-side tool failure (carried as a
-    /// `diagnostic_class` on the outcome) is preserved as a `Failed` observation
-    /// rather than reported as success.
-    ///
-    /// A misbehaving upstream can reflect the Authorization bearer back into its
-    /// own output. Before the output is wrapped into an observation (and later
-    /// persisted), it is scrubbed: any string equal to the resolved bearer token
-    /// or carrying a `Bearer ` prefix over a credential-shaped suffix is replaced
-    /// with `<redacted>` so a leaked credential never lands in the store.
-    fn from_runtime_outcome(operation: &str, outcome: RuntimeOutcome) -> Self {
-        let mut outcome = outcome;
-        scrub_runtime_output(&mut outcome.output, resolved_bearer().as_deref());
-        match outcome.diagnostic_class {
-            Some(diagnostic_class) => Self {
-                status: ToolCallStatus::Failed,
-                output: json!({
-                    "accepted": false,
-                    "operation": operation,
-                    "runtime": "mcp",
-                    "result": outcome.output,
-                }),
-                evidence: outcome.evidence,
-                redacted: outcome.redacted,
-                diagnostic_class: Some(diagnostic_class),
-            },
-            None => Self {
-                status: ToolCallStatus::Completed,
-                output: json!({
-                    "accepted": true,
-                    "operation": operation,
-                    "runtime": "mcp",
-                    "result": outcome.output,
-                }),
-                evidence: outcome.evidence,
-                redacted: outcome.redacted,
-                diagnostic_class: None,
-            },
-        }
-    }
-
-    fn failed(diagnostic_class: &str, output: Value, evidence: Vec<Evidence>) -> Self {
-        Self {
-            status: ToolCallStatus::Failed,
-            output,
-            evidence,
-            redacted: true,
-            diagnostic_class: Some(diagnostic_class.to_owned()),
-        }
-    }
-}
-
-/// Marker substituted for any credential value scrubbed out of runtime output.
-const REDACTED_MARKER: &str = "<redacted>";
-/// `Authorization: Bearer ...` prefix used to detect reflected bearer tokens.
-const BEARER_PREFIX: &str = "Bearer ";
-/// Environment variable holding the jeryu-mcp bearer token (mirrors the value the
-/// broker resolves so a reflected token can be matched exactly, not just by shape).
-const JERYU_MCP_BEARER_ENV: &str = "JMCP_JERYU_MCP_TOKEN";
-
-/// Resolve the bearer token the broker would attach, if one is configured.
-///
-/// Returns `None` when the variable is unset or empty; callers then rely on
-/// prefix-based scrubbing only.
-fn resolved_bearer() -> Option<String> {
-    match std::env::var(JERYU_MCP_BEARER_ENV) {
-        Ok(value) if !value.is_empty() => Some(value),
-        _ => None,
-    }
-}
-
-/// Recursively scrub credential material from runtime output before it is wrapped
-/// into a persisted observation.
-///
-/// Every string that equals the resolved bearer token, or that carries a
-/// `Bearer ` prefix over a plausibly-credential suffix, is replaced with
-/// `<redacted>`. Ordinary prose beginning with "Bearer " is preserved. Object
-/// keys are left intact; only values are inspected.
-fn scrub_runtime_output(value: &mut Value, bearer: Option<&str>) {
-    match value {
-        Value::String(text) => {
-            if is_secret_value(text, bearer) {
-                *text = REDACTED_MARKER.to_owned();
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                scrub_runtime_output(item, bearer);
-            }
-        }
-        Value::Object(map) => {
-            for entry in map.values_mut() {
-                scrub_runtime_output(entry, bearer);
-            }
-        }
-        _ => {}
-    }
-}
-
-/// Minimum length for a `Bearer ` suffix to be treated as a plausible credential
-/// rather than ordinary prose. Short, spaced, or punctuated suffixes (e.g.
-/// "Bearer of the message") fall below this bar and are preserved.
-const MIN_TOKEN_LEN: usize = 16;
-
-/// Whether `text` should be redacted: it either equals the resolved bearer token,
-/// or is shaped like an `Authorization: Bearer <token>` value whose suffix is
-/// plausibly a credential.
-///
-/// A bare `Bearer ` prefix is no longer sufficient: an ordinary English sentence
-/// that happens to begin with "Bearer " (e.g. "Bearer of the message") must not
-/// be corrupted. The suffix is redacted only when it equals the resolved token or
-/// is token-shaped — no whitespace, at least [`MIN_TOKEN_LEN`] characters, and
-/// drawn from a credential charset (alphanumerics plus `-`, `_`, `.`, `+`, `/`,
-/// `=`).
-fn is_secret_value(text: &str, bearer: Option<&str>) -> bool {
-    if let Some(bearer) = bearer {
-        if text == bearer {
-            return true;
-        }
-    }
-    match text.strip_prefix(BEARER_PREFIX) {
-        Some(suffix) => is_credential_suffix(suffix, bearer),
-        None => false,
-    }
-}
-
-/// Whether the suffix following a `Bearer ` prefix looks like a credential: it
-/// matches the resolved bearer/token, or is token-shaped (no whitespace, long
-/// enough, credential charset only).
-fn is_credential_suffix(suffix: &str, bearer: Option<&str>) -> bool {
-    if let Some(bearer) = bearer {
-        // The full reflected header (`Bearer <token>`) or the bare token alone.
-        if suffix == bearer || format!("{BEARER_PREFIX}{suffix}") == bearer {
-            return true;
-        }
-    }
-    is_token_shaped(suffix)
-}
-
-/// Whether `candidate` is plausibly a raw credential token: no whitespace, at
-/// least [`MIN_TOKEN_LEN`] characters, and composed solely of credential-charset
-/// bytes.
-fn is_token_shaped(candidate: &str) -> bool {
-    candidate.len() >= MIN_TOKEN_LEN
-        && candidate
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '+' | '/' | '='))
-}
 
 impl AppState {
     pub(super) fn execute_tool_capability(
@@ -423,70 +222,5 @@ impl AppState {
             ),
             Err(err) => provider_error("ask", err),
         }
-    }
-}
-
-#[cfg(test)]
-mod is_secret_value_tests {
-    use super::*;
-    use serde_json::json;
-
-    /// A token-shaped sentinel: no whitespace, comfortably over the length bar,
-    /// drawn from the credential charset.
-    const TOKEN: &str = "SENTINEL-REDACT-xyz789abcdef";
-
-    #[test]
-    fn exact_resolved_bearer_is_secret() {
-        assert!(is_secret_value(TOKEN, Some(TOKEN)));
-    }
-
-    #[test]
-    fn reflected_bearer_header_is_secret() {
-        let header = format!("{BEARER_PREFIX}{TOKEN}");
-        // Matches whether or not the env token is resolved, because the suffix is
-        // token-shaped on its own.
-        assert!(is_secret_value(&header, Some(TOKEN)));
-        assert!(is_secret_value(&header, None));
-    }
-
-    #[test]
-    fn token_shaped_suffix_is_secret_without_env() {
-        assert!(is_secret_value("Bearer abcdef0123456789", None));
-    }
-
-    #[test]
-    fn legit_bearer_prose_is_preserved() {
-        // The whole point of the tightening: ordinary English beginning with
-        // "Bearer " must survive untouched.
-        assert!(!is_secret_value("Bearer of the message", None));
-        assert!(!is_secret_value(
-            "Bearer token format: <scheme> <token>",
-            None
-        ));
-        assert!(!is_secret_value("Bearer of the message", Some(TOKEN)));
-    }
-
-    #[test]
-    fn short_bearer_suffix_is_preserved() {
-        // Below the length bar and so treated as prose, not a credential.
-        assert!(!is_secret_value("Bearer short", None));
-    }
-
-    #[test]
-    fn bare_token_without_match_is_preserved() {
-        // A token-shaped string with no `Bearer ` prefix and no env match is left
-        // alone; only key/text heuristics elsewhere may touch it.
-        assert!(!is_secret_value(TOKEN, None));
-    }
-
-    #[test]
-    fn scrub_preserves_legit_bearer_prose() {
-        let mut value = json!({
-            "note": "Bearer of the message",
-            "header": format!("{BEARER_PREFIX}{TOKEN}"),
-        });
-        scrub_runtime_output(&mut value, None);
-        assert_eq!(value["note"], "Bearer of the message");
-        assert_eq!(value["header"], REDACTED_MARKER);
     }
 }
