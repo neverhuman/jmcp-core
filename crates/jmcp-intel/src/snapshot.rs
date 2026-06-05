@@ -58,6 +58,26 @@ impl FabricSnapshot {
             degraded: Vec::new(),
         }
     }
+
+    /// Build a snapshot from all sources. Pure (no cache mutation) so it serves
+    /// both the warm recompute loop and on-demand `/intel/digest` requests.
+    pub async fn build(
+        registry: &IntelRegistry,
+        ctx: &IntelContext,
+        generation: i64,
+    ) -> FabricSnapshot {
+        let domains = registry.produce_all(ctx, Lens::Attention, PER_DOMAIN).await;
+        let degraded = collect_degraded(&domains);
+        let top_priorities = collect_top_priorities(&domains, TOP_PRIORITIES);
+        FabricSnapshot {
+            generation,
+            captured_at: ctx.now,
+            domains,
+            catalog: registry.descriptors(),
+            top_priorities,
+            degraded,
+        }
+    }
 }
 
 /// `ArcSwap`-backed holder of the latest [`FabricSnapshot`].
@@ -87,17 +107,7 @@ impl FabricFingertips {
     /// snapshot. Intended to be called from a background loop with a fresh
     /// [`IntelContext`] and the current event watermark.
     pub async fn recompute(&self, ctx: &IntelContext, generation: i64) -> Arc<FabricSnapshot> {
-        let domains = self.registry.produce_all(ctx, Lens::Attention, PER_DOMAIN).await;
-        let degraded = collect_degraded(&domains);
-        let top_priorities = collect_top_priorities(&domains, TOP_PRIORITIES);
-        let snapshot = FabricSnapshot {
-            generation,
-            captured_at: ctx.now,
-            domains,
-            catalog: self.registry.descriptors(),
-            top_priorities,
-            degraded,
-        };
+        let snapshot = FabricSnapshot::build(&self.registry, ctx, generation).await;
         let arc = Arc::new(snapshot);
         self.cache.store(arc.clone());
         arc

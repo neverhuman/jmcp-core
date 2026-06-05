@@ -2271,6 +2271,94 @@ paths:
               schema:
                 type: string
 
+  /intel/digest:
+    get:
+      tags: [intel]
+      operationId: getIntelDigest
+      summary: Pre-ranked fingertips snapshot across all intel subjects.
+      responses:
+        '200':
+          description: FabricSnapshot (domains, catalog, topPriorities, degraded).
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+  /intel/catalog:
+    get:
+      tags: [intel]
+      operationId: getIntelCatalog
+      summary: Subject-by-lens catalog of registered intel sources.
+      responses:
+        '200':
+          description: Array of intel source descriptors.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: true
+  /intel/query:
+    post:
+      tags: [intel]
+      operationId: postIntelQuery
+      summary: Query one intel subject (body is an IntelQuery with optional relevance).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Ranked intel items for the subject.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '404':
+          $ref: '#/components/responses/PlainError'
+  /intel/{subject}:
+    get:
+      tags: [intel]
+      operationId: getIntelSubject
+      summary: Ranked intel items for a subject (lens/scope/limit query params).
+      parameters:
+        - name: subject
+          in: path
+          required: true
+          description: Intel subject id (e.g. repos, agents, ci-bottlenecks).
+          schema:
+            type: string
+        - name: lens
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: scope
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Ranked intel items for the subject.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '404':
+          $ref: '#/components/responses/PlainError'
+
 components:
   parameters:
     Uuid:

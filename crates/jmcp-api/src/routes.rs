@@ -16,6 +16,10 @@ use serde_json::{json, Value};
 use tower_http::cors::CorsLayer;
 use uuid::Uuid;
 
+/// `/intel/*` handlers (pre-scored system intel). Child of `routes` so it wires in
+/// without touching the crate-root module list.
+mod routes_intel;
+
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
@@ -188,6 +192,10 @@ pub fn router(state: AppState) -> Router {
         .route("/effects", get(effects))
         .route("/replay", get(replay).post(replay_now))
         .route("/events", get(events))
+        .route("/intel/digest", get(routes_intel::intel_digest))
+        .route("/intel/catalog", get(routes_intel::intel_catalog))
+        .route("/intel/query", post(routes_intel::intel_query))
+        .route("/intel/:subject", get(routes_intel::intel_subject))
         .with_state(state)
         .layer(CorsLayer::permissive())
 }

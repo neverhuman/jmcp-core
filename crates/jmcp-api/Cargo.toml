@@ -13,6 +13,7 @@ jmcp-agent-bus = { path = "../jmcp-agent-bus" }
 jmcp-adapter-jeryu = { path = "../jmcp-adapter-jeryu" }
 jmcp-app = { path = "../jmcp-app" }
 jmcp-domain = { path = "../jmcp-domain" }
+jmcp-intel = { path = "../jmcp-intel" }
 jmcp-now = { path = "../jmcp-now" }
 reqwest.workspace = true
 serde.workspace = true
