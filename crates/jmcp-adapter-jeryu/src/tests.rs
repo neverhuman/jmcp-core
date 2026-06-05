@@ -70,6 +70,30 @@ fn ok_run() -> JeryuCiRun {
     }
 }
 
+#[test]
+fn default_base_url_matches_live_jeryu_api_port() {
+    assert_eq!(preferred_base_url(None, None), "http://127.0.0.1:8787");
+}
+
+#[test]
+fn jmcp_prefixed_jeryu_url_is_accepted_as_fallback() {
+    assert_eq!(
+        preferred_base_url(None, Some("http://127.0.0.1:18787".to_owned())),
+        "http://127.0.0.1:18787"
+    );
+}
+
+#[test]
+fn adapter_specific_jeryu_base_url_takes_precedence() {
+    assert_eq!(
+        preferred_base_url(
+            Some("http://127.0.0.1:8799".to_owned()),
+            Some("http://127.0.0.1:8787".to_owned()),
+        ),
+        "http://127.0.0.1:8799"
+    );
+}
+
 #[tokio::test]
 async fn maps_ci_run_to_evidence() {
     let adapter = adapter_with(ok_run());

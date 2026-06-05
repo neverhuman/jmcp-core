@@ -12,10 +12,13 @@ use axum::{
     Json,
 };
 use chrono::Utc;
+use jmcp_adapter_jeryu::{EcosystemSnapshot, HttpJeryuClient, JeryuEcosystem};
 use jmcp_app::AppState;
 use jmcp_domain::{
-    DeckMode, DeckPatch, DeckRankFactors, DeckRankReason, JituxFrame, JituxFrameBase,
-    JituxFrameSource, PaneRankReason, PaneVm,
+    ActionSafetyClass, AgentSession, CardLod, DeckMode, DeckPatch, DeckRankFactors, DeckRankReason,
+    JituxEvidenceRef, JituxFrame, JituxFrameBase, JituxFrameSource, PaneKind, PaneRankReason,
+    PaneRisk, PaneStatus, PaneVm, PreparedAction, PreparedTab, ProcessObservation, WorkOrder,
+    WorkOrderStatus,
 };
 use jmcp_now::{queue_blockers_projection, NowReads, QueueBlockersProjection};
 use serde::{Deserialize, Serialize};
@@ -27,6 +30,15 @@ use std::{
 };
 use tokio_stream::{self as stream, Stream};
 use uuid::Uuid;
+
+use crate::jitux_live_cards::{
+    agent_session_candidate, degraded_candidate, ecosystem_graph_candidate, evidence_ref,
+    fleet_graph_candidate, has_jeryu_text, is_active_process, is_active_session,
+    jeryu_overview_candidate, number_counter, pane_vm, process_candidate, rank_reason,
+    repo_candidate, repo_graph_candidate, repo_issue_candidate, repo_opportunity_candidate,
+    text_counter, work_order_candidate, PaneCandidate,
+};
+use crate::routes_fleet_board::{read_fleet_board, FleetBoardPayload};
 
 const MAX_SESSIONS: usize = 64;
 const MAX_BACKLOG: usize = 64;
@@ -68,19 +80,50 @@ pub(crate) struct JituxActionRequest {
     pub(crate) action_id: String,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PromptIntent {
+    QueueBlockers,
+    Jeryu,
+    SystemReport,
+    CodeGraph,
+    TaskDraft,
+}
+
+#[derive(Clone)]
+pub(crate) struct JituxProjection {
+    pub(crate) deck_title: String,
+    pub(crate) panes: Vec<PaneVm>,
+    pub(crate) rank_reasons: Vec<PaneRankReason>,
+    pub(crate) prepared_actions: HashMap<String, Vec<PreparedAction>>,
+    pub(crate) evidence_refs: HashMap<String, Vec<JituxEvidenceRef>>,
+    pub(crate) summary: String,
+}
+
+impl JituxProjection {
+    fn from_queue(prompt: Option<&str>, projection: QueueBlockersProjection) -> Self {
+        let title = match prompt {
+            Some(prompt) if prompt.to_lowercase().contains("queue") => "Scanning queue blockers",
+            _ => "Preparing Mission Deck",
+        };
+        Self {
+            deck_title: title.to_owned(),
+            panes: projection.panes,
+            rank_reasons: projection.rank_reasons,
+            prepared_actions: projection.prepared_actions,
+            evidence_refs: projection.evidence_refs,
+            summary: "Queue blocker deck prepared.".to_owned(),
+        }
+    }
+}
+
 impl JituxHub {
     fn create_session(
         &self,
-        request: CreateJituxSessionRequest,
-        projection: QueueBlockersProjection,
+        request: &CreateJituxSessionRequest,
+        projection: JituxProjection,
     ) -> CreateJituxSessionResponse {
         let session_id = format!("jitux_{}", Uuid::new_v4().simple());
-        let frames = ignition_frames(
-            &session_id,
-            request.prompt.as_deref(),
-            request.source.as_deref(),
-            projection,
-        );
+        let frames = ignition_frames(&session_id, request.source.as_deref(), projection);
         let mut sessions = self.sessions.lock().expect("jitux hub mutex poisoned");
         if sessions.len() >= MAX_SESSIONS {
             if let Some(oldest) = sessions.keys().next().cloned() {
@@ -119,9 +162,23 @@ pub(crate) async fn create_jitux_session(
     State(state): State<AppState>,
     Json(request): Json<CreateJituxSessionRequest>,
 ) -> Result<Json<CreateJituxSessionResponse>, (StatusCode, String)> {
-    let reads = NowReads::from_state(&state).map_err(internal_error)?;
-    let projection = queue_blockers_projection(&reads, Utc::now());
-    Ok(Json(hub().create_session(request, projection)))
+    let intent = prompt_intent(request.prompt.as_deref());
+    let projection = match intent {
+        PromptIntent::QueueBlockers => {
+            let reads = NowReads::from_state(&state).map_err(internal_error)?;
+            JituxProjection::from_queue(
+                request.prompt.as_deref(),
+                queue_blockers_projection(&reads, Utc::now()),
+            )
+        }
+        PromptIntent::TaskDraft => task_draft_projection(request.prompt.as_deref()),
+        PromptIntent::Jeryu | PromptIntent::SystemReport | PromptIntent::CodeGraph => {
+            live_projection(&state, intent)
+                .await
+                .map_err(internal_error)?
+        }
+    };
+    Ok(Json(hub().create_session(&request, projection)))
 }
 
 pub(crate) async fn jitux_session_stream(
@@ -164,22 +221,247 @@ async fn send_backlog(mut socket: WebSocket, frames: Vec<JituxFrame>) {
     }
 }
 
+async fn live_projection(
+    state: &AppState,
+    intent: PromptIntent,
+) -> anyhow::Result<JituxProjection> {
+    let board = read_fleet_board();
+    let ecosystem = match HttpJeryuClient::from_env().ecosystem().await {
+        Ok(snapshot) => snapshot,
+        Err(err) => EcosystemSnapshot::degraded(format!("jeryu ecosystem error: {err}")),
+    };
+    Ok(live_projection_from_sources(
+        intent,
+        board,
+        ecosystem,
+        state.list_agent_sessions()?,
+        state.list_process_observations()?,
+        state.list_work_orders()?,
+    ))
+}
+
+pub(crate) fn live_projection_from_sources(
+    intent: PromptIntent,
+    board: FleetBoardPayload,
+    ecosystem: EcosystemSnapshot,
+    agent_sessions: Vec<AgentSession>,
+    process_observations: Vec<ProcessObservation>,
+    work_orders: Vec<WorkOrder>,
+) -> JituxProjection {
+    let title = match intent {
+        PromptIntent::Jeryu => "Jeryu Active Card Deck",
+        PromptIntent::CodeGraph => "Code Graph Card Deck",
+        PromptIntent::SystemReport => "System Status Card Deck",
+        PromptIntent::QueueBlockers | PromptIntent::TaskDraft => "Mission Deck",
+    };
+    let mut candidates = Vec::new();
+    let fleet_live = !board.repos.is_empty();
+
+    if intent == PromptIntent::Jeryu && (fleet_live || ecosystem.live) {
+        candidates.push(jeryu_overview_candidate(
+            &board,
+            &ecosystem,
+            &agent_sessions,
+            &process_observations,
+        ));
+    }
+
+    if fleet_live {
+        if matches!(intent, PromptIntent::SystemReport | PromptIntent::CodeGraph) {
+            candidates.push(fleet_graph_candidate(&board));
+        }
+        for repo in &board.repos {
+            if intent == PromptIntent::Jeryu {
+                candidates.push(repo_candidate(repo));
+            }
+            if let Some(issue) = repo_issue_candidate(repo) {
+                candidates.push(issue);
+            }
+            if let Some(opportunity) = repo_opportunity_candidate(repo) {
+                candidates.push(opportunity);
+            }
+            if intent == PromptIntent::CodeGraph {
+                candidates.push(repo_graph_candidate(repo));
+            }
+        }
+    } else {
+        candidates.push(degraded_candidate(
+            "fleet-board",
+            &board.generated_at_note,
+            760,
+        ));
+    }
+
+    if ecosystem.live {
+        if intent == PromptIntent::CodeGraph {
+            candidates.push(ecosystem_graph_candidate(&ecosystem));
+        }
+    } else {
+        candidates.push(degraded_candidate(
+            "Jeryu ecosystem",
+            ecosystem.degraded_reason.as_str(),
+            if intent == PromptIntent::Jeryu {
+                880
+            } else {
+                700
+            },
+        ));
+    }
+
+    candidates.extend(
+        agent_sessions
+            .iter()
+            .filter(|session| is_active_session(session))
+            .filter(|session| {
+                intent != PromptIntent::Jeryu
+                    || has_jeryu_text(&format!(
+                        "{} {} {}",
+                        session.provider,
+                        session.session_key,
+                        session.subject.clone().unwrap_or_default()
+                    ))
+            })
+            .map(agent_session_candidate),
+    );
+    candidates.extend(
+        process_observations
+            .iter()
+            .filter(|process| is_active_process(process))
+            .filter(|process| {
+                intent != PromptIntent::Jeryu
+                    || has_jeryu_text(&format!(
+                        "{} {}",
+                        process.process_key,
+                        process.command.clone().unwrap_or_default()
+                    ))
+            })
+            .map(process_candidate),
+    );
+
+    if intent == PromptIntent::SystemReport {
+        candidates.extend(
+            work_orders
+                .iter()
+                .filter(|order| {
+                    !matches!(
+                        order.status,
+                        WorkOrderStatus::Completed | WorkOrderStatus::Cancelled
+                    )
+                })
+                .map(work_order_candidate),
+        );
+    }
+
+    build_projection(
+        title,
+        candidates,
+        "Prompt-aware Mission Deck ignition frames emitted.",
+    )
+}
+
+pub(crate) fn task_draft_projection(prompt: Option<&str>) -> JituxProjection {
+    let prompt = prompt.unwrap_or("new task").trim();
+    let candidate = PaneCandidate {
+        pane: pane_vm(
+            "task:intake",
+            PaneKind::Autonomy,
+            "Task intake draft",
+            PaneRisk::Medium,
+            "Clarify repository, desired outcome, mutation boundary, and proof lane before any work starts.",
+            vec![
+                "draft".to_owned(),
+                "clarifying_questions".to_owned(),
+                "approval_first".to_owned(),
+            ],
+            vec![
+                text_counter("prompt", if prompt.is_empty() { "missing" } else { "captured" }),
+                number_counter("questions", 4),
+            ],
+            vec![PreparedTab::Evidence, PreparedTab::Actions, PreparedTab::Raw],
+        ),
+        priority: 900,
+        reason: "Task-starting prompts create draft cards first; no mutating work starts before clarification and approval.".to_owned(),
+        evidence: vec![
+            evidence_ref("task-question-repo", "Which repo or codebase owns this task?", "jmcp://task-draft/question/repo"),
+            evidence_ref("task-question-done", "What result should count as done?", "jmcp://task-draft/question/done"),
+            evidence_ref("task-question-proof", "Which proof lane should apply?", "jmcp://task-draft/question/proof"),
+            evidence_ref("task-question-approval", "Should this stay read-only until explicit approval?", "jmcp://task-draft/question/approval"),
+        ],
+        actions: vec![PreparedAction {
+            id: "draft.task-intake".to_owned(),
+            label: "Prepare task draft".to_owned(),
+            command: "jmcp.task-draft.prepare".to_owned(),
+            safety: ActionSafetyClass::ApprovalRequired,
+            ready: false,
+            requires_approval: true,
+            reason: "Task intake is a draft until the operator confirms scope and authority.".to_owned(),
+            preview_ref: Some("jmcp://task-draft".to_owned()),
+        }],
+    };
+    build_projection(
+        "Task Intake Card Deck",
+        vec![candidate],
+        "Task intake draft prepared without mutation.",
+    )
+}
+
+fn build_projection(
+    deck_title: &str,
+    mut candidates: Vec<PaneCandidate>,
+    summary: &str,
+) -> JituxProjection {
+    candidates.sort_by(|left, right| {
+        right
+            .priority
+            .cmp(&left.priority)
+            .then_with(|| left.pane.id.cmp(&right.pane.id))
+    });
+    candidates.truncate(24);
+
+    let mut panes = Vec::with_capacity(candidates.len());
+    let mut rank_reasons = Vec::with_capacity(candidates.len());
+    let mut prepared_actions = HashMap::new();
+    let mut evidence_refs = HashMap::new();
+    for (index, mut candidate) in candidates.into_iter().enumerate() {
+        candidate.pane.rank = (index + 1) as f32;
+        if index == 0 {
+            candidate.pane.status = PaneStatus::Active;
+            candidate.pane.lod = CardLod::Focus;
+        }
+        rank_reasons.push(PaneRankReason {
+            pane_id: candidate.pane.id.clone(),
+            reason: rank_reason(candidate.priority, &candidate.reason, candidate.pane.risk),
+        });
+        if !candidate.evidence.is_empty() {
+            evidence_refs.insert(candidate.pane.id.clone(), candidate.evidence);
+        }
+        if !candidate.actions.is_empty() {
+            prepared_actions.insert(candidate.pane.id.clone(), candidate.actions);
+        }
+        panes.push(candidate.pane);
+    }
+
+    JituxProjection {
+        deck_title: deck_title.to_owned(),
+        panes,
+        rank_reasons,
+        prepared_actions,
+        evidence_refs,
+        summary: summary.to_owned(),
+    }
+}
+
 fn ignition_frames(
     session_id: &str,
-    prompt: Option<&str>,
     source: Option<&str>,
-    projection: QueueBlockersProjection,
+    projection: JituxProjection,
 ) -> Vec<JituxFrame> {
-    let title = match prompt {
-        Some(prompt) if prompt.to_lowercase().contains("queue") => "Scanning queue blockers",
-        _ => "Preparing Mission Deck",
-    };
     let mut seq = 1;
     let mut frames = VecDeque::with_capacity(MAX_BACKLOG);
     frames.push_back(JituxFrame::DeckPatch {
         base: base(session_id, seq, JituxFrameSource::Projection),
         deck: DeckPatch {
-            title: title.to_owned(),
+            title: projection.deck_title.clone(),
             active: true,
             mode: DeckMode::MissionDeck,
         },
@@ -257,7 +539,7 @@ fn ignition_frames(
 
     frames.push_back(JituxFrame::SessionDone {
         base: base(session_id, seq, JituxFrameSource::Projection),
-        summary: "Mission Deck ignition frames emitted.".to_owned(),
+        summary: projection.summary,
     });
     frames.into_iter().collect()
 }
@@ -288,7 +570,7 @@ fn prepare_reason(source: Option<&str>, pane: &PaneVm, reasons: &[PaneRankReason
         .unwrap_or_else(|| format!("{} warmed for {source} Mission Deck session.", pane.title))
 }
 
-fn focus_reason(pane_id: &str, projection: &QueueBlockersProjection) -> DeckRankReason {
+fn focus_reason(pane_id: &str, projection: &JituxProjection) -> DeckRankReason {
     projection
         .rank_reasons
         .iter()
@@ -309,4 +591,29 @@ fn focus_reason(pane_id: &str, projection: &QueueBlockersProjection) -> DeckRank
             },
             explanation: "Focus pane came from the queue-blocker projection.".to_owned(),
         })
+}
+
+fn prompt_intent(prompt: Option<&str>) -> PromptIntent {
+    let Some(prompt) = prompt else {
+        return PromptIntent::SystemReport;
+    };
+    let prompt = prompt.to_lowercase();
+    if prompt.contains("queue") || prompt.contains("blocking") || prompt.contains("blocker") {
+        return PromptIntent::QueueBlockers;
+    }
+    if prompt.contains("new task")
+        || prompt.contains("start a task")
+        || prompt.contains("ask for a task")
+        || prompt.contains("bug audit")
+        || prompt.contains("fresh repo")
+    {
+        return PromptIntent::TaskDraft;
+    }
+    if prompt.contains("graph") || prompt.contains("code base") || prompt.contains("codebase") {
+        return PromptIntent::CodeGraph;
+    }
+    if prompt.contains("jeryu") || prompt.contains("jankurai") {
+        return PromptIntent::Jeryu;
+    }
+    PromptIntent::SystemReport
 }

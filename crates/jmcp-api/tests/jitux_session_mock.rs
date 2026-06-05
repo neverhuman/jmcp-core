@@ -1,5 +1,11 @@
 #[path = "../src/jitux.rs"]
 mod jitux;
+#[path = "../src/jitux_live_cards.rs"]
+mod jitux_live_cards;
+#[path = "../src/routes_fleet_board.rs"]
+mod routes_fleet_board;
+#[path = "../src/routes_fleet_board_support.rs"]
+mod routes_fleet_board_support;
 
 mod routes {
     use axum::http::StatusCode;

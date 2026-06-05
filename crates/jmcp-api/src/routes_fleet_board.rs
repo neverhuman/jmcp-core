@@ -93,7 +93,7 @@ pub(crate) async fn fleet_board() -> Json<Value> {
     Json(json!(read_fleet_board()))
 }
 
-fn read_fleet_board() -> FleetBoardPayload {
+pub(crate) fn read_fleet_board() -> FleetBoardPayload {
     let path = fleet_board_path();
     read_fleet_board_at(&path)
 }

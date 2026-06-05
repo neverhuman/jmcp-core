@@ -25,7 +25,9 @@ mod tests;
 
 pub use ecosystem::{EcosystemRepo, EcosystemSnapshot, EcosystemTool, JeryuEcosystem};
 
-const DEFAULT_JERYU_BASE_URL: &str = "http://127.0.0.1:8799";
+const DEFAULT_JERYU_BASE_URL: &str = "http://127.0.0.1:8787";
+const JERYU_BASE_URL_ENV: &str = "JERYU_BASE_URL";
+const JMCP_JERYU_URL_ENV: &str = "JMCP_JERYU_URL";
 const DEFAULT_TIMEOUT_SECS: u64 = 60;
 
 /// A single artifact attached to a Jeryu CI run (logs, junit, sbom, ...).
@@ -61,7 +63,7 @@ pub trait JeryuClient: Send + Sync {
     async fn ci_run_evidence(&self, run_id: &str) -> Result<JeryuCiRun>;
 }
 
-/// HTTP client driving the Jeryu forge REST API (`:8799`).
+/// HTTP client driving the Jeryu forge REST API (`:8787` by default).
 ///
 /// The base URL and the optional bearer token come from the environment and are
 /// never logged. See [`HttpJeryuClient::from_env`].
@@ -73,8 +75,8 @@ pub struct HttpJeryuClient {
 }
 
 impl HttpJeryuClient {
-    /// Build a client from `JERYU_BASE_URL` and the optional `JERYU_API_KEY`
-    /// (sent as a bearer token; never logged).
+    /// Build a client from `JERYU_BASE_URL`, falling back to `JMCP_JERYU_URL`,
+    /// and the optional `JERYU_API_KEY` (sent as a bearer token; never logged).
     pub fn from_env() -> Self {
         let http = match reqwest::Client::builder()
             .timeout(Duration::from_secs(DEFAULT_TIMEOUT_SECS))
@@ -85,7 +87,10 @@ impl HttpJeryuClient {
         };
         Self {
             http,
-            base_url: env_or("JERYU_BASE_URL", DEFAULT_JERYU_BASE_URL),
+            base_url: preferred_base_url(
+                std::env::var(JERYU_BASE_URL_ENV).ok(),
+                std::env::var(JMCP_JERYU_URL_ENV).ok(),
+            ),
             api_key: match std::env::var("JERYU_API_KEY").ok() {
                 Some(value) if !value.is_empty() => Some(value),
                 _ => None,
@@ -277,11 +282,10 @@ fn field(value: &str) -> Vec<u8> {
     out
 }
 
-fn env_or(key: &str, default: &str) -> String {
-    match std::env::var(key).ok() {
-        Some(value) if !value.is_empty() => value,
-        _ => default.to_owned(),
-    }
+fn preferred_base_url(jeryu_base_url: Option<String>, jmcp_jeryu_url: Option<String>) -> String {
+    non_empty_owned(jeryu_base_url)
+        .or_else(|| non_empty_owned(jmcp_jeryu_url))
+        .unwrap_or_else(|| DEFAULT_JERYU_BASE_URL.to_owned())
 }
 
 fn non_empty_owned(value: Option<String>) -> Option<String> {

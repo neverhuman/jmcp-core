@@ -18,6 +18,7 @@ use crate::HttpJeryuClient;
 use anyhow::Result;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 pub use crate::repos::EcosystemRepo;
 use crate::repos::{build_repos, RawJeryuRepo};
@@ -87,7 +88,7 @@ struct RawJeryuTool {
     #[serde(alias = "class")]
     class_name: Option<String>,
     conformance: Option<String>,
-    side_effects: Option<String>,
+    side_effects: Option<Value>,
     #[serde(default)]
     data_classes: Vec<String>,
     repo: Option<String>,
@@ -95,7 +96,7 @@ struct RawJeryuTool {
     health: Option<String>,
     #[serde(default)]
     depends_on: Vec<String>,
-    queue: Option<u32>,
+    queue: Option<Value>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -126,13 +127,14 @@ fn normalize(raw: RawEcosystem) -> EcosystemSnapshot {
             name: record.name.unwrap_or_else(|| "(unknown)".to_owned()),
             class_name: record.class_name.unwrap_or_else(|| "unknown".to_owned()),
             conformance: record.conformance.unwrap_or_else(|| "unknown".to_owned()),
-            side_effects: record.side_effects.unwrap_or_else(|| "unknown".to_owned()),
+            side_effects: normalize_text_field(record.side_effects.as_ref())
+                .unwrap_or_else(|| "unknown".to_owned()),
             data_classes: record.data_classes,
             repo: record.repo,
             provider: record.provider,
             health: Some(health),
             depends_on: record.depends_on,
-            queue: record.queue,
+            queue: normalize_queue(record.queue.as_ref()),
         });
     }
     let repos = build_repos(raw.repos, &tools);
@@ -150,6 +152,31 @@ fn normalize(raw: RawEcosystem) -> EcosystemSnapshot {
         live,
         degraded_reason,
     }
+}
+
+fn normalize_text_field(value: Option<&Value>) -> Option<String> {
+    match value? {
+        Value::String(text) if !text.trim().is_empty() => Some(text.clone()),
+        Value::Array(items) => {
+            let text = items
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|item| !item.trim().is_empty())
+                .collect::<Vec<_>>()
+                .join(",");
+            if text.is_empty() {
+                None
+            } else {
+                Some(text)
+            }
+        }
+        _ => None,
+    }
+}
+
+fn normalize_queue(value: Option<&Value>) -> Option<u32> {
+    let number = value?.as_u64()?;
+    u32::try_from(number).ok()
 }
 
 /// Read-only producer of the Jeryu ecosystem graph.
@@ -241,6 +268,33 @@ mod tests {
         assert!(wire.get("className").is_some());
         assert!(wire.get("sideEffects").is_some());
         assert!(wire.get("dataClasses").is_some());
+    }
+
+    #[test]
+    fn normalizes_live_jeryu_array_side_effects_and_named_queue() {
+        let snapshot = normalize(raw_from(json!({
+            "tools": [
+                {
+                    "name": "jeryu.get_system_snapshot",
+                    "className": "GetSystemSnapshot",
+                    "conformance": "read-only",
+                    "sideEffects": ["read-only", "idempotent"],
+                    "dataClasses": [],
+                    "repo": "jeryu/echoforge",
+                    "provider": "jeryu",
+                    "health": "warning",
+                    "dependsOn": [],
+                    "queue": "default"
+                }
+            ],
+            "live": true,
+            "degradedReason": ""
+        })));
+
+        assert!(snapshot.live);
+        assert_eq!(snapshot.degraded_reason, "");
+        assert_eq!(snapshot.tools[0].side_effects, "read-only,idempotent");
+        assert_eq!(snapshot.tools[0].queue, None);
     }
 
     #[test]
