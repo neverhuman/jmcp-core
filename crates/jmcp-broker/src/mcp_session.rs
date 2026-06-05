@@ -6,6 +6,7 @@ use super::{McpRuntime, TransportRequest};
 impl McpRuntime {
     /// Deliver `request`, enforce HTTP success, and decode the JSON-RPC envelope.
     pub(super) async fn deliver(&self, request: TransportRequest) -> Result<JsonRpcResponse> {
+        let expected_id = request.body.get("id").cloned();
         let response = self.transport.send(request).await?;
         if !(200..300).contains(&response.status) {
             return Err(BrokerError::HttpStatus {
@@ -14,16 +15,38 @@ impl McpRuntime {
                 body: trim_body(&response.body),
             });
         }
-        let rpc: JsonRpcResponse =
+        let body: serde_json::Value =
             serde_json::from_str(&response.body).map_err(|err| BrokerError::Decode {
                 endpoint: self.endpoint.name.clone(),
                 detail: err.to_string(),
             })?;
+        if !body.is_object() {
+            return Err(BrokerError::Decode {
+                endpoint: self.endpoint.name.clone(),
+                detail: "JSON-RPC response body was not an object".to_owned(),
+            });
+        }
+        let rpc: JsonRpcResponse =
+            serde_json::from_value(body).map_err(|err| BrokerError::Decode {
+                endpoint: self.endpoint.name.clone(),
+                detail: err.to_string(),
+            })?;
+        if rpc.id != expected_id {
+            return Err(BrokerError::IdMismatch {
+                endpoint: self.endpoint.name.clone(),
+                expected: json_rpc_id_label(expected_id.as_ref()),
+                got: json_rpc_id_label(rpc.id.as_ref()),
+            });
+        }
         if let Some(error) = rpc.error {
+            let message = match error.message {
+                Some(message) => message,
+                None => "JSON-RPC error omitted the message field".to_owned(),
+            };
             return Err(BrokerError::JsonRpc {
                 endpoint: self.endpoint.name.clone(),
                 code: error.code,
-                message: error.message.unwrap_or_else(|| "unknown error".to_owned()),
+                message,
             });
         }
         Ok(rpc)
@@ -77,5 +100,12 @@ impl McpRuntime {
             ),
         })?;
         Ok(map_tool_result(&self.endpoint.name, &call.tool, &result))
+    }
+}
+
+fn json_rpc_id_label(id: Option<&serde_json::Value>) -> String {
+    match id {
+        Some(value) => value.to_string(),
+        None => "JSON-RPC null id".to_owned(),
     }
 }

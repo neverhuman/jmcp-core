@@ -63,11 +63,23 @@ async fn run(args: Args) -> Result<()> {
             args.listen.port()
         );
     }
+    if !args.listen.ip().is_loopback() && !allow_non_loopback_bind() {
+        anyhow::bail!(
+            "JMCP_API_BIND must stay on loopback unless JMCP_ALLOW_NON_LOOPBACK_BIND=1 is set"
+        );
+    }
     let store = SqliteStore::open(&args.database)?;
     let state = AppState::new(store);
     start_telegram_poll(&args, state.clone())?;
     start_dispatcher(&args, state.clone());
     serve_api(args, state).await
+}
+
+fn allow_non_loopback_bind() -> bool {
+    std::env::var("JMCP_ALLOW_NON_LOOPBACK_BIND")
+        .ok()
+        .map(|value| matches!(value.as_str(), "1" | "true" | "TRUE" | "yes" | "YES"))
+        .unwrap_or(false)
 }
 
 fn start_telegram_poll(args: &Args, state: AppState) -> Result<()> {

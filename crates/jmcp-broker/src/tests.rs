@@ -220,7 +220,7 @@ async fn tool_level_failure_sets_diagnostic_class_without_panic() {
 async fn json_rpc_error_maps_to_typed_error() {
     let body = json!({
         "jsonrpc": "2.0",
-        "id": 5,
+        "id": 3,
         "error": { "code": -32601, "message": "method not found" }
     });
     let transport = CannedTransport::new(vec![ok_json(body)]);
@@ -242,6 +242,39 @@ async fn json_rpc_error_maps_to_typed_error() {
             assert_eq!(message, "method not found");
         }
         other => panic!("expected JsonRpc error, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn json_rpc_id_mismatch_fails_closed() {
+    let body = json!({
+        "jsonrpc": "2.0",
+        "id": 99,
+        "result": {
+            "content": [],
+            "structuredContent": { "success": true, "data": {} },
+            "isError": false
+        }
+    });
+    let transport = CannedTransport::new(vec![ok_json(body)]);
+    let runtime = McpRuntime::new(sessionless_endpoint(), transport.clone());
+
+    let err = runtime
+        .invoke(McpCall::new("jeryu.get_system_snapshot", json!({})))
+        .await
+        .expect_err("a stale JSON-RPC response id must fail closed");
+
+    match err {
+        BrokerError::IdMismatch {
+            endpoint,
+            expected,
+            got,
+        } => {
+            assert_eq!(endpoint, "jnoccio-router");
+            assert_eq!(expected, "3");
+            assert_eq!(got, "99");
+        }
+        other => panic!("expected IdMismatch, got {other:?}"),
     }
 }
 

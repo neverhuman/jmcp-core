@@ -16,6 +16,8 @@ use serde_json::Value;
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct JsonRpcResponse {
     #[serde(default)]
+    pub(crate) id: Option<Value>,
+    #[serde(default)]
     pub(crate) result: Option<JsonRpcResult>,
     #[serde(default)]
     pub(crate) error: Option<JsonRpcError>,

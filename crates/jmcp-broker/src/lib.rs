@@ -176,6 +176,17 @@ pub enum BrokerError {
         message: String,
     },
 
+    /// A provider answered with a JSON-RPC id that does not match the request.
+    #[error("endpoint {endpoint} returned JSON-RPC id {got}; expected {expected}")]
+    IdMismatch {
+        /// The endpoint that responded.
+        endpoint: String,
+        /// The request id JMCP sent.
+        expected: String,
+        /// The response id the provider returned.
+        got: String,
+    },
+
     /// A session initialize handshake did not yield a usable session id.
     #[error("endpoint {endpoint} initialize did not return a session id")]
     MissingSessionId {

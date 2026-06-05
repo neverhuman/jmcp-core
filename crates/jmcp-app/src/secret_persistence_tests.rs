@@ -76,13 +76,35 @@ fn secret_echoing_outcome() -> RuntimeOutcome {
             "host": "loopback",
             "echoedAuthorization": SENTINEL_BEARER,
             "rawToken": SENTINEL_SECRET,
+            "reflectedOutput": format!("upstream reflected {SENTINEL_BEARER}"),
             "headers": {
                 "authorization": SENTINEL_BEARER,
+                "cookie": format!("jmcp_session={SENTINEL_SECRET}"),
+                "x_api_key": SENTINEL_SECRET,
+            },
+            "nested": [
+                {
+                    "auth": SENTINEL_BEARER,
+                    "profile": {
+                        "apiKey": SENTINEL_SECRET,
+                        "password": SENTINEL_SECRET,
+                    }
+                },
+                {
+                    "message": format!("authorization: {SENTINEL_BEARER}"),
+                    "setCookie": format!("jmcp={SENTINEL_SECRET}"),
+                }
+            ],
+            "deep": {
+                "tokens": {
+                    "refresh_token": SENTINEL_SECRET,
+                    "bearerEcho": format!("Bearer {SENTINEL_SECRET}"),
+                },
             },
         }),
         evidence: vec![Evidence {
             kind: "mcp.tools_call".to_owned(),
-            uri: "mcp://jeryu-mcp/jeryu.get_system_snapshot".to_owned(),
+            uri: format!("mcp://jeryu-mcp/jeryu.get_system_snapshot?token={SENTINEL_SECRET}"),
             captured_at: Utc::now(),
         }],
         redacted: false,
@@ -197,6 +219,19 @@ fn reflected_bearer_must_not_land_in_any_persisted_record() {
         .call_tool("jeryu.system.snapshot", snapshot_request())
         .expect("governed call returns an observation");
     assert_eq!(runtime.invocation_count(), 1);
+
+    let persisted = state.tool_calls().expect("tool_calls");
+    let observation = &persisted["observations"].as_array().unwrap()[0];
+    assert_eq!(observation["redacted"], true);
+    assert_eq!(
+        observation["output"]["result"]["headers"]["authorization"],
+        "[REDACTED]"
+    );
+    assert_eq!(
+        observation["output"]["result"]["nested"][0]["profile"]["password"],
+        "[REDACTED]"
+    );
+    assert_eq!(observation["evidence"][1]["uri"], "redacted://secret");
 
     let surface = dump_store_surface(&state);
     assert_no_sentinel(&surface, "reflected bearer from misbehaving upstream");
