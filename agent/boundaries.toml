@@ -3,7 +3,7 @@ id = "rust-ts-vite-react"
 version = "0.5.0"
 
 [rust]
-domain_paths = ["crates/domain", "crates/*/src/domain"]
+domain_paths = ["crates/domain", "crates/jmcp-domain", "crates/*/src/domain"]
 forbidden_domain_imports = [
   "std::fs",
   "std::env",
