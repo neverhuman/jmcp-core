@@ -173,7 +173,11 @@ fn explanation(subject: &str, dominant_factor: &str, score: f32) -> String {
     format!("{subject} ranks here because {driver}; score {score:.2}.")
 }
 
-fn normalized(value: f32) -> f32 {
+/// Clamp a raw factor value into the unit interval (NaN-safe).
+///
+/// Exposed so sibling projection crates (e.g. `jmcp-intel`) reuse the exact
+/// same normalization the deck ranker uses, rather than re-deriving it.
+pub fn normalized(value: f32) -> f32 {
     if value.is_nan() {
         return 0.0;
     }

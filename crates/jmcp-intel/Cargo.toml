@@ -1,0 +1,19 @@
+[package]
+name = "jmcp-intel"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+arc-swap.workspace = true
+async-trait.workspace = true
+chrono.workspace = true
+jmcp-app = { path = "../jmcp-app" }
+jmcp-domain = { path = "../jmcp-domain" }
+jmcp-now = { path = "../jmcp-now" }
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+jmcp-store = { path = "../jmcp-store" }
