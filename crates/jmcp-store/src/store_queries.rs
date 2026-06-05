@@ -1,12 +1,15 @@
 use jmcp_domain::{
-    AdapterHealth, Approval, ApprovalChallenge, AskResponse, AttentionPacket, CapabilityCard,
-    EffectLedgerEntry, EscalationPacket, Evidence, IncidentRecord, InventoryCard,
-    JailgunRegistration, Lease, MemoryContextPack, MemoryMaintenanceReport, MemoryProposal,
-    MemoryQuarantineRecord, MemoryQuery, MemoryRecord, PlanDAG, ProcessObservation,
-    PromotionDecision, ReplayCheckpoint, ToolCallPlan, ToolObservation, VoiceSession, WorkOrder,
+    AdapterHealth, AgentSession, AgentSessionFrame, Approval, ApprovalChallenge, AskResponse,
+    AttentionPacket, CapabilityCard, DatasetManifest, EffectLedgerEntry, EscalationPacket,
+    EvaluationRun, Evidence, FineTuneCandidate, IncidentRecord, InventoryCard, JailgunRegistration,
+    Lease, MemoryContextPack, MemoryMaintenanceReport, MemoryProposal, MemoryQuarantineRecord,
+    MemoryQuery, MemoryRecord, ModelAdapterVersion, PlanDAG, ProcessObservation, PromotionDecision,
+    ReplayCheckpoint, ToolCallPlan, ToolObservation, VoiceLexiconEntry, VoiceSession,
+    VoiceTurnRecord, WorkOrder,
 };
 use uuid::Uuid;
 
+use crate::projection::projection_record_key;
 use crate::{SqliteStore, StoreResult};
 
 impl SqliteStore {
@@ -104,13 +107,42 @@ impl SqliteStore {
     }
 
     pub fn jailgun_registration(&self) -> StoreResult<Option<JailgunRegistration>> {
+        let id = projection_record_key(
+            "jailgun_registration",
+            &JailgunRegistration::record_id().to_string(),
+        );
         self.get_json(
             "select data from control_plane_records where kind = ?1 and id = ?2",
-            [
-                "jailgun_registration".to_owned(),
-                JailgunRegistration::record_id().to_string(),
-            ],
+            ["jailgun_registration".to_owned(), id],
         )
+    }
+
+    pub fn list_voice_turn_records(&self) -> StoreResult<Vec<VoiceTurnRecord>> {
+        self.list_control_plane("voice_turn_record")
+    }
+
+    pub fn get_voice_turn_record(&self, id: Uuid) -> StoreResult<Option<VoiceTurnRecord>> {
+        self.get_control_plane("voice_turn_record", &id.to_string())
+    }
+
+    pub fn list_voice_lexicon_entries(&self) -> StoreResult<Vec<VoiceLexiconEntry>> {
+        self.list_control_plane("voice_lexicon_entry")
+    }
+
+    pub fn list_fine_tune_candidates(&self) -> StoreResult<Vec<FineTuneCandidate>> {
+        self.list_control_plane("fine_tune_candidate")
+    }
+
+    pub fn list_dataset_manifests(&self) -> StoreResult<Vec<DatasetManifest>> {
+        self.list_control_plane("dataset_manifest")
+    }
+
+    pub fn list_evaluation_runs(&self) -> StoreResult<Vec<EvaluationRun>> {
+        self.list_control_plane("evaluation_run")
+    }
+
+    pub fn list_model_adapter_versions(&self) -> StoreResult<Vec<ModelAdapterVersion>> {
+        self.list_control_plane("model_adapter_version")
     }
 
     pub fn list_capability_cards(&self) -> StoreResult<Vec<CapabilityCard>> {
@@ -163,6 +195,27 @@ impl SqliteStore {
 
     pub fn list_process_observations(&self) -> StoreResult<Vec<ProcessObservation>> {
         self.list_toolplane("process_observation")
+    }
+
+    pub fn list_agent_sessions(&self) -> StoreResult<Vec<AgentSession>> {
+        self.list_toolplane("agent_session")
+    }
+
+    pub fn get_agent_session(&self, id: Uuid) -> StoreResult<Option<AgentSession>> {
+        self.get_toolplane("agent_session", &id.to_string())
+    }
+
+    pub fn list_agent_session_frames(
+        &self,
+        session_id: Uuid,
+    ) -> StoreResult<Vec<AgentSessionFrame>> {
+        let mut frames = self
+            .list_toolplane::<AgentSessionFrame>("agent_session_frame")?
+            .into_iter()
+            .filter(|frame| frame.session_id == session_id)
+            .collect::<Vec<_>>();
+        frames.sort_by_key(|frame| (frame.seq, frame.observed_at));
+        Ok(frames)
     }
 
     pub fn list_replay_checkpoints(&self) -> StoreResult<Vec<ReplayCheckpoint>> {

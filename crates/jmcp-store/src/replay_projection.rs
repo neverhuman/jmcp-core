@@ -1,9 +1,10 @@
 use crate::projection::{ReplayProjection, ToolplaneProjectionRecord};
 use crate::{SqliteStore, StoreResult};
 use jmcp_domain::{
-    AdapterHealth, Approval, ApprovalChallenge, AttentionPacket, EffectLedgerEntry, Evidence,
-    IncidentRecord, InventoryCard, JailgunRegistration, Lease, MemoryRecord, PromotionDecision,
-    VoiceSession, WorkOrder,
+    AdapterHealth, Approval, ApprovalChallenge, AttentionPacket, DatasetManifest,
+    EffectLedgerEntry, EvaluationRun, Evidence, FineTuneCandidate, IncidentRecord, InventoryCard,
+    JailgunRegistration, Lease, MemoryRecord, ModelAdapterVersion, PromotionDecision,
+    VoiceLexiconEntry, VoiceSession, VoiceTurnRecord, WorkOrder,
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -94,6 +95,24 @@ fn apply_event(
         "jailgun.registration.recorded" => projection
             .jailgun_registrations
             .push(serde_json::from_str::<JailgunRegistration>(data)?),
+        "voice.turn.recorded" => projection
+            .voice_turn_records
+            .push(serde_json::from_str::<VoiceTurnRecord>(data)?),
+        "voice.lexicon.recorded" => projection
+            .voice_lexicon_entries
+            .push(serde_json::from_str::<VoiceLexiconEntry>(data)?),
+        "finetune.candidate.recorded" => projection
+            .fine_tune_candidates
+            .push(serde_json::from_str::<FineTuneCandidate>(data)?),
+        "finetune.dataset.recorded" => projection
+            .dataset_manifests
+            .push(serde_json::from_str::<DatasetManifest>(data)?),
+        "finetune.evaluation.recorded" => projection
+            .evaluation_runs
+            .push(serde_json::from_str::<EvaluationRun>(data)?),
+        "finetune.model_adapter.recorded" => projection
+            .model_adapter_versions
+            .push(serde_json::from_str::<ModelAdapterVersion>(data)?),
         event_type => apply_toolplane_event(
             projection,
             aggregate_id,
@@ -174,6 +193,8 @@ fn toolplane_kind(event_type: &str) -> Option<&'static str> {
         "memory.context_pack.recorded" => Some("memory_context_pack"),
         "memory.maintenance.recorded" => Some("memory_maintenance_report"),
         "process.observation.recorded" => Some("process_observation"),
+        "agent.session.recorded" => Some("agent_session"),
+        "agent.session.frame.recorded" => Some("agent_session_frame"),
         _ => None,
     }
 }

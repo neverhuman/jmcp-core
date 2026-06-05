@@ -1,7 +1,7 @@
 use rusqlite::{params, OptionalExtension};
 use uuid::Uuid;
 
-use crate::projection::{append_event_on, project_control_plane_on};
+use crate::projection::{append_event_on, project_control_plane_on, projection_record_key};
 use crate::{SqliteStore, StoreResult};
 
 impl SqliteStore {
@@ -49,6 +49,24 @@ impl SqliteStore {
         Ok(values)
     }
 
+    pub(crate) fn get_control_plane<T>(&self, kind: &str, id: &str) -> StoreResult<Option<T>>
+    where
+        T: serde::de::DeserializeOwned,
+    {
+        let id = projection_record_key(kind, id);
+        let data: Option<String> = self
+            .conn
+            .query_row(
+                "select data from control_plane_records where kind = ?1 and id = ?2",
+                [kind, id.as_str()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        data.map(|data| serde_json::from_str(&data))
+            .transpose()
+            .map_err(Into::into)
+    }
+
     pub(crate) fn record_control_plane<T>(
         &self,
         kind: &str,
@@ -88,11 +106,12 @@ impl SqliteStore {
     where
         T: serde::de::DeserializeOwned,
     {
+        let id = projection_record_key(kind, id);
         let data: Option<String> = self
             .conn
             .query_row(
                 "select data from toolplane_records where kind = ?1 and id = ?2",
-                [kind, id],
+                [kind, id.as_str()],
                 |row| row.get(0),
             )
             .optional()?;
@@ -113,12 +132,13 @@ impl SqliteStore {
     {
         let data = serde_json::to_value(record)?;
         let updated_at = record_updated_at(&data)?;
+        let record_key = projection_record_key(kind, id);
         let tx = self.conn.unchecked_transaction()?;
         append_event_on(&tx, aggregate_id(id), event_type, &data)?;
         tx.execute(
             "insert into toolplane_records (id, kind, data, updated_at) values (?1, ?2, ?3, ?4)
              on conflict(id) do update set kind=excluded.kind, data=excluded.data, updated_at=excluded.updated_at",
-            params![id, kind, data.to_string(), updated_at],
+            params![record_key, kind, data.to_string(), updated_at],
         )?;
         tx.commit()?;
         Ok(())
@@ -140,7 +160,9 @@ fn record_updated_at(data: &serde_json::Value) -> StoreResult<String> {
     let Some(updated_at) = data
         .get("updatedAt")
         .and_then(|value| value.as_str())
+        .or_else(|| data.get("observedAt").and_then(|value| value.as_str()))
         .or_else(|| data.get("updated_at").and_then(|value| value.as_str()))
+        .or_else(|| data.get("observed_at").and_then(|value| value.as_str()))
         .or_else(|| data.get("decidedAt").and_then(|value| value.as_str()))
         .or_else(|| data.get("decided_at").and_then(|value| value.as_str()))
         .or_else(|| data.get("createdAt").and_then(|value| value.as_str()))

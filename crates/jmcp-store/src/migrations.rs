@@ -16,6 +16,11 @@ const STORE_MIGRATIONS: &[StoreMigration] = &[
         sql: include_str!("../../../db/migrations/0002_memory_fts.sql"),
         required: false,
     },
+    StoreMigration {
+        name: "0003_projection_record_keys.sql",
+        sql: include_str!("../../../db/migrations/0003_projection_record_keys.sql"),
+        required: true,
+    },
 ];
 
 pub(crate) fn migration_sources() -> &'static [StoreMigration] {

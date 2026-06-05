@@ -157,6 +157,66 @@ fn apply_control_plane_tail(conn: &Connection, projection: &ReplayProjection) ->
             &registration.updated_at.to_rfc3339(),
         )?;
     }
+    for turn in &projection.voice_turn_records {
+        let data = serde_json::to_value(turn)?;
+        project_control_plane_on(
+            conn,
+            turn.id,
+            "voice_turn_record",
+            &data,
+            &turn.updated_at.to_rfc3339(),
+        )?;
+    }
+    for entry in &projection.voice_lexicon_entries {
+        let data = serde_json::to_value(entry)?;
+        project_control_plane_on(
+            conn,
+            entry.id,
+            "voice_lexicon_entry",
+            &data,
+            &entry.updated_at.to_rfc3339(),
+        )?;
+    }
+    for candidate in &projection.fine_tune_candidates {
+        let data = serde_json::to_value(candidate)?;
+        project_control_plane_on(
+            conn,
+            candidate.id,
+            "fine_tune_candidate",
+            &data,
+            &candidate.created_at.to_rfc3339(),
+        )?;
+    }
+    for manifest in &projection.dataset_manifests {
+        let data = serde_json::to_value(manifest)?;
+        project_control_plane_on(
+            conn,
+            manifest.id,
+            "dataset_manifest",
+            &data,
+            &manifest.created_at.to_rfc3339(),
+        )?;
+    }
+    for run in &projection.evaluation_runs {
+        let data = serde_json::to_value(run)?;
+        project_control_plane_on(
+            conn,
+            run.id,
+            "evaluation_run",
+            &data,
+            &run.created_at.to_rfc3339(),
+        )?;
+    }
+    for version in &projection.model_adapter_versions {
+        let data = serde_json::to_value(version)?;
+        project_control_plane_on(
+            conn,
+            version.id,
+            "model_adapter_version",
+            &data,
+            &version.created_at.to_rfc3339(),
+        )?;
+    }
     Ok(())
 }
 

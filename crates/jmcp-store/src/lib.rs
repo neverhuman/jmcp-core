@@ -14,7 +14,8 @@ mod tests;
 
 use jmcp_domain::MemoryRecord;
 use migrations::migration_sources;
-use rusqlite::{params, Connection};
+use projection::projection_record_key;
+use rusqlite::{params, Connection, OptionalExtension};
 use thiserror::Error;
 
 pub use replay::StoredEvent;
@@ -51,12 +52,39 @@ impl SqliteStore {
     }
 
     fn migrate(&self) -> StoreResult<()> {
+        self.conn.execute_batch(
+            "create table if not exists schema_migrations (
+                name text primary key,
+                applied_at text not null
+            );",
+        )?;
         for migration in migration_sources() {
+            let applied = self
+                .conn
+                .query_row(
+                    "select 1 from schema_migrations where name = ?1",
+                    [migration.name],
+                    |_| Ok(()),
+                )
+                .optional()?
+                .is_some();
+            if applied {
+                continue;
+            }
             let result = self.conn.execute_batch(migration.sql);
             if migration.required {
                 result?;
+                self.conn.execute(
+                    "insert or replace into schema_migrations (name, applied_at) values (?1, ?2)",
+                    params![migration.name, chrono::Utc::now().to_rfc3339()],
+                )?;
             } else {
-                let _ = result;
+                if result.is_ok() {
+                    self.conn.execute(
+                        "insert or replace into schema_migrations (name, applied_at) values (?1, ?2)",
+                        params![migration.name, chrono::Utc::now().to_rfc3339()],
+                    )?;
+                }
             }
         }
         Ok(())
@@ -89,13 +117,13 @@ impl SqliteStore {
             return;
         }
         let state = serde_json::to_string(&record.state).unwrap_or_default();
-        let _ = self.conn.execute(
-            "delete from memory_records_fts where id = ?1",
-            params![record.id.to_string()],
-        );
+        let id = projection_record_key("memory_record", &record.id.to_string());
+        let _ = self
+            .conn
+            .execute("delete from memory_records_fts where id = ?1", params![id]);
         let _ = self.conn.execute(
             "insert into memory_records_fts (id, lesson, scope, state) values (?1, ?2, ?3, ?4)",
-            params![record.id.to_string(), &record.lesson, &record.scope, state],
+            params![id, &record.lesson, &record.scope, state],
         );
     }
 }

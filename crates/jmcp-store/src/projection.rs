@@ -1,9 +1,10 @@
 use crate::StoreResult;
 use chrono::Utc;
 use jmcp_domain::{
-    AdapterHealth, Approval, ApprovalChallenge, AttentionPacket, EffectLedgerEntry, Evidence,
-    IncidentRecord, InventoryCard, JailgunRegistration, Lease, MemoryRecord, PromotionDecision,
-    VoiceSession, WorkOrder,
+    AdapterHealth, Approval, ApprovalChallenge, AttentionPacket, DatasetManifest,
+    EffectLedgerEntry, EvaluationRun, Evidence, FineTuneCandidate, IncidentRecord, InventoryCard,
+    JailgunRegistration, Lease, MemoryRecord, ModelAdapterVersion, PromotionDecision,
+    VoiceLexiconEntry, VoiceSession, VoiceTurnRecord, WorkOrder,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
@@ -26,6 +27,12 @@ pub(crate) struct ReplayProjection {
     pub(crate) promotion_decisions: Vec<PromotionDecision>,
     pub(crate) incident_records: Vec<IncidentRecord>,
     pub(crate) jailgun_registrations: Vec<JailgunRegistration>,
+    pub(crate) voice_turn_records: Vec<VoiceTurnRecord>,
+    pub(crate) voice_lexicon_entries: Vec<VoiceLexiconEntry>,
+    pub(crate) fine_tune_candidates: Vec<FineTuneCandidate>,
+    pub(crate) dataset_manifests: Vec<DatasetManifest>,
+    pub(crate) evaluation_runs: Vec<EvaluationRun>,
+    pub(crate) model_adapter_versions: Vec<ModelAdapterVersion>,
     pub(crate) toolplane_records: Vec<ToolplaneProjectionRecord>,
 }
 
@@ -34,6 +41,10 @@ pub(crate) struct ToolplaneProjectionRecord {
     pub(crate) kind: String,
     pub(crate) data: Value,
     pub(crate) updated_at: String,
+}
+
+pub(crate) fn projection_record_key(kind: &str, id: &str) -> String {
+    format!("{kind}:{id}")
 }
 
 pub(crate) fn append_event_on(
@@ -243,10 +254,11 @@ pub(crate) fn project_control_plane_on(
     data: &Value,
     updated_at: &str,
 ) -> StoreResult<()> {
+    let id = projection_record_key(kind, &id.to_string());
     conn.execute(
         "insert into control_plane_records (id, kind, data, updated_at) values (?1, ?2, ?3, ?4)
          on conflict(id) do update set kind=excluded.kind, data=excluded.data, updated_at=excluded.updated_at",
-        params![id.to_string(), kind, data.to_string(), updated_at],
+        params![id, kind, data.to_string(), updated_at],
     )?;
     Ok(())
 }
@@ -258,6 +270,7 @@ pub(crate) fn project_toolplane_on(
     data: &Value,
     updated_at: &str,
 ) -> StoreResult<()> {
+    let id = projection_record_key(kind, id);
     conn.execute(
         "insert into toolplane_records (id, kind, data, updated_at) values (?1, ?2, ?3, ?4)
          on conflict(id) do update set kind=excluded.kind, data=excluded.data, updated_at=excluded.updated_at",

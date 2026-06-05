@@ -5,11 +5,13 @@ use crate::projection::{
 };
 use crate::{SqliteStore, StoreResult};
 use jmcp_domain::{
-    AdapterHealth, Approval, ApprovalChallenge, AskResponse, AttentionPacket, CapabilityCard,
-    EffectLedgerEntry, EscalationPacket, Evidence, IncidentRecord, InventoryCard,
-    JailgunRegistration, Lease, MemoryContextPack, MemoryMaintenanceReport, MemoryProposal,
-    MemoryQuarantineRecord, MemoryRecord, PlanDAG, ProcessObservation, PromotionDecision,
-    ReplayCheckpoint, ToolCallPlan, ToolObservation, VoiceSession, WorkOrder,
+    AdapterHealth, AgentSession, AgentSessionFrame, Approval, ApprovalChallenge, AskResponse,
+    AttentionPacket, CapabilityCard, DatasetManifest, EffectLedgerEntry, EscalationPacket,
+    EvaluationRun, Evidence, FineTuneCandidate, IncidentRecord, InventoryCard, JailgunRegistration,
+    Lease, MemoryContextPack, MemoryMaintenanceReport, MemoryProposal, MemoryQuarantineRecord,
+    MemoryRecord, ModelAdapterVersion, PlanDAG, ProcessObservation, PromotionDecision,
+    ReplayCheckpoint, ToolCallPlan, ToolObservation, VoiceLexiconEntry, VoiceSession,
+    VoiceTurnRecord, WorkOrder,
 };
 use rusqlite::params;
 use uuid::Uuid;
@@ -136,6 +138,38 @@ impl SqliteStore {
         )
     }
 
+    pub fn record_voice_turn_record(&self, turn: &VoiceTurnRecord) -> StoreResult<()> {
+        self.record_control_plane("voice_turn_record", "voice.turn.recorded", turn)
+    }
+
+    pub fn record_voice_lexicon_entry(&self, entry: &VoiceLexiconEntry) -> StoreResult<()> {
+        self.record_control_plane("voice_lexicon_entry", "voice.lexicon.recorded", entry)
+    }
+
+    pub fn record_fine_tune_candidate(&self, candidate: &FineTuneCandidate) -> StoreResult<()> {
+        self.record_control_plane(
+            "fine_tune_candidate",
+            "finetune.candidate.recorded",
+            candidate,
+        )
+    }
+
+    pub fn record_dataset_manifest(&self, manifest: &DatasetManifest) -> StoreResult<()> {
+        self.record_control_plane("dataset_manifest", "finetune.dataset.recorded", manifest)
+    }
+
+    pub fn record_evaluation_run(&self, run: &EvaluationRun) -> StoreResult<()> {
+        self.record_control_plane("evaluation_run", "finetune.evaluation.recorded", run)
+    }
+
+    pub fn record_model_adapter_version(&self, version: &ModelAdapterVersion) -> StoreResult<()> {
+        self.record_control_plane(
+            "model_adapter_version",
+            "finetune.model_adapter.recorded",
+            version,
+        )
+    }
+
     pub fn record_capability_card(&self, card: &CapabilityCard) -> StoreResult<()> {
         self.record_toolplane(
             "capability_card",
@@ -230,6 +264,24 @@ impl SqliteStore {
             "process.observation.recorded",
             &observation.id.to_string(),
             observation,
+        )
+    }
+
+    pub fn record_agent_session(&self, session: &AgentSession) -> StoreResult<()> {
+        self.record_toolplane(
+            "agent_session",
+            "agent.session.recorded",
+            &session.id.to_string(),
+            session,
+        )
+    }
+
+    pub fn record_agent_session_frame(&self, frame: &AgentSessionFrame) -> StoreResult<()> {
+        self.record_toolplane(
+            "agent_session_frame",
+            "agent.session.frame.recorded",
+            &frame.id.to_string(),
+            frame,
         )
     }
 

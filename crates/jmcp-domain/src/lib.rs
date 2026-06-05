@@ -8,6 +8,7 @@ mod control;
 mod errors;
 mod jitux;
 mod toolplane;
+mod voice_brain;
 mod work_order;
 
 #[cfg(test)]
@@ -19,6 +20,7 @@ pub use control::*;
 pub use errors::*;
 pub use jitux::*;
 pub use toolplane::*;
+pub use voice_brain::*;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum WorkOrderStatus {

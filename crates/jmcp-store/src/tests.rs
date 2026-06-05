@@ -3,13 +3,14 @@ use chrono::{Duration, Utc};
 use jmcp_domain::{
     AdapterHealth, Approval, ApprovalChallenge, ApprovalChallengeState, ApprovalChannel, AskKind,
     AskRequest, AskResponse, AskRoute, AttentionLevel, AttentionPacket, CapabilityAuth,
-    CapabilityCard, CapabilityTransport, EscalationPacket, EscalationRequirement, Evidence,
-    HealthLevel, IncidentRecord, IncidentSeverity, IncidentState, InventoryCard, InventoryCardKind,
-    JailgunAuthSummary, JailgunRegistration, JailgunRunStateSnapshot, Lease, MemoryPromotionState,
-    MemoryQuery, MemoryRecord, PlanDAG, PlanNode, PlanStatus, PlanStepStatus, ProcessObservation,
-    ProcessStatus, PromotionDecision, PromotionVerdict, RiskTier, SideEffectClass, ToolCallMode,
-    ToolCallPlan, ToolCallStatus, ToolObservation, VoiceCandidate, VoiceRiskLevel, VoiceSession,
-    VoiceSessionState, WorkOrder,
+    CapabilityCard, CapabilityTransport, DatasetManifest, EscalationPacket, EscalationRequirement,
+    Evidence, FineTuneAdapterKind, FineTuneCandidate, HealthLevel, IncidentRecord,
+    IncidentSeverity, IncidentState, InventoryCard, InventoryCardKind, JailgunAuthSummary,
+    JailgunRegistration, JailgunRunStateSnapshot, Lease, MemoryPromotionState, MemoryQuery,
+    MemoryRecord, PlanDAG, PlanNode, PlanStatus, PlanStepStatus, ProcessObservation, ProcessStatus,
+    PromotionDecision, PromotionVerdict, RiskTier, SideEffectClass, ToolCallMode, ToolCallPlan,
+    ToolCallStatus, ToolObservation, VoiceCandidate, VoiceLexiconEntry, VoiceRiskLevel,
+    VoiceSession, VoiceSessionState, VoiceTurnRecord, WorkOrder,
 };
 use serde_json::json;
 use std::{fs, path::PathBuf};
@@ -49,6 +50,7 @@ fn fresh_file_database_applies_sql_migrations() {
             "control_plane_records",
             "toolplane_records",
             "replay_checkpoints",
+            "schema_migrations",
         ] {
             let exists: i64 = store
                 .conn
@@ -62,6 +64,96 @@ fn fresh_file_database_applies_sql_migrations() {
         }
     }
     let _ = fs::remove_file(path);
+}
+
+#[test]
+fn projection_records_are_keyed_by_kind_and_id() {
+    let store = SqliteStore::in_memory().unwrap();
+    let shared_id = Uuid::new_v4();
+    let updated_at = migration_test_anchor().to_rfc3339();
+
+    store
+        .record_control_plane(
+            "voice_session",
+            "voice.session.recorded",
+            &json!({
+                "id": shared_id,
+                "updatedAt": updated_at,
+                "kind": "voice"
+            }),
+        )
+        .unwrap();
+    store
+        .record_control_plane(
+            "inventory_card",
+            "inventory.card.recorded",
+            &json!({
+                "id": shared_id,
+                "updatedAt": updated_at,
+                "kind": "inventory"
+            }),
+        )
+        .unwrap();
+    store
+        .record_toolplane(
+            "tool_call_plan",
+            "tool.call.planned",
+            &shared_id.to_string(),
+            &json!({
+                "id": shared_id,
+                "updatedAt": updated_at,
+                "kind": "plan"
+            }),
+        )
+        .unwrap();
+    store
+        .record_toolplane(
+            "tool_observation",
+            "tool.observation.recorded",
+            &shared_id.to_string(),
+            &json!({
+                "id": shared_id,
+                "observedAt": updated_at,
+                "kind": "observation"
+            }),
+        )
+        .unwrap();
+
+    let control_rows: i64 = store
+        .conn
+        .query_row(
+            "select count(*) from control_plane_records where json_extract(data, '$.id') = ?1",
+            [shared_id.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let tool_rows: i64 = store
+        .conn
+        .query_row(
+            "select count(*) from toolplane_records where json_extract(data, '$.id') = ?1",
+            [shared_id.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+
+    assert_eq!(control_rows, 2);
+    assert_eq!(tool_rows, 2);
+
+    let stored_control_ids = store
+        .conn
+        .prepare("select id from control_plane_records order by kind")
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(
+        stored_control_ids,
+        vec![
+            format!("inventory_card:{shared_id}"),
+            format!("voice_session:{shared_id}")
+        ]
+    );
 }
 
 #[test]
@@ -487,6 +579,83 @@ fn persists_jailgun_registration_without_token_material() {
     assert_eq!(store.jailgun_registration().unwrap(), Some(registration));
 }
 
+#[test]
+fn voice_and_finetune_records_replay_from_events() {
+    let store = SqliteStore::in_memory().unwrap();
+    let anchor = migration_test_anchor();
+    let turn = VoiceTurnRecord {
+        id: Uuid::new_v4(),
+        transcript: "Ask Jeryu about code".to_owned(),
+        corrected_transcript: None,
+        subject: Some("repo:jmcp".to_owned()),
+        route: "jeryu.codegraph.query".to_owned(),
+        answer: "routed".to_owned(),
+        ask_response_id: None,
+        raw_audio_hash: None,
+        audio_opt_in: false,
+        labels: vec!["route".to_owned()],
+        latency_ms: 12,
+        outcome: "answered".to_owned(),
+        created_at: anchor,
+        updated_at: anchor,
+    };
+    let lexicon = VoiceLexiconEntry {
+        id: Uuid::new_v4(),
+        term: "Jankurai".to_owned(),
+        aliases: vec!["jank-yu-rai".to_owned()],
+        pronunciations: Vec::new(),
+        prompt_hint: "Preserve the project term Jankurai exactly.".to_owned(),
+        weight: 1.0,
+        updated_at: anchor,
+    };
+    let candidate = FineTuneCandidate {
+        id: Uuid::new_v4(),
+        source_turn_id: Some(turn.id),
+        adapter_kind: FineTuneAdapterKind::ReasonerRouting,
+        input: json!({ "utterance": turn.transcript }),
+        output: json!({ "route": turn.route }),
+        labels: vec!["route".to_owned()],
+        consent: true,
+        created_at: anchor,
+    };
+    let manifest = DatasetManifest {
+        id: Uuid::new_v4(),
+        adapter_kind: FineTuneAdapterKind::ReasonerRouting,
+        split_strategy: "recording_session".to_owned(),
+        train_count: 1,
+        dev_count: 0,
+        test_count: 0,
+        benchmark_minutes: Some(20.0),
+        export_uri: "$XDG_DATA_HOME/jmcp/finetune/reasoner.jsonl".to_owned(),
+        created_at: anchor,
+    };
+
+    store.record_voice_turn_record(&turn).unwrap();
+    store.record_voice_lexicon_entry(&lexicon).unwrap();
+    store.record_fine_tune_candidate(&candidate).unwrap();
+    store.record_dataset_manifest(&manifest).unwrap();
+
+    assert_eq!(store.list_voice_turn_records().unwrap(), vec![turn.clone()]);
+    assert_eq!(
+        store.list_voice_lexicon_entries().unwrap(),
+        vec![lexicon.clone()]
+    );
+    assert_eq!(
+        store.list_fine_tune_candidates().unwrap(),
+        vec![candidate.clone()]
+    );
+    assert_eq!(
+        store.list_dataset_manifests().unwrap(),
+        vec![manifest.clone()]
+    );
+
+    store.rebuild_work_order_projection_from_events().unwrap();
+    assert_eq!(store.list_voice_turn_records().unwrap(), vec![turn]);
+    assert_eq!(store.list_voice_lexicon_entries().unwrap(), vec![lexicon]);
+    assert_eq!(store.list_fine_tune_candidates().unwrap(), vec![candidate]);
+    assert_eq!(store.list_dataset_manifests().unwrap(), vec![manifest]);
+}
+
 // ---------------------------------------------------------------------------
 // adapter.health: live projection dedups by name (latest checked_at wins) and
 // replay reconstructs the same single row.
@@ -769,8 +938,8 @@ fn toolplane_event_without_id_or_timestamp_replays_into_a_row() {
         )
         .unwrap();
     assert!(
-        Uuid::parse_str(&id).is_ok(),
-        "missing id is filled with a minted Uuid",
+        id.starts_with("ask_response:"),
+        "missing id is stored with the application-level record key",
     );
     assert!(
         !updated_at.is_empty(),
