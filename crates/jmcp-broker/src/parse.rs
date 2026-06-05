@@ -15,6 +15,9 @@ use serde_json::Value;
 /// error-only or thin body still deserializes.
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct JsonRpcResponse {
+    /// The JSON-RPC correlation id, echoed from the request. `None` means the
+    /// body omitted `id`; the transport layer rejects a response whose id does
+    /// not match the request.
     #[serde(default)]
     pub(crate) id: Option<Value>,
     #[serde(default)]

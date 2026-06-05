@@ -165,6 +165,8 @@ fn record_updated_at(data: &serde_json::Value) -> StoreResult<String> {
         .or_else(|| data.get("observed_at").and_then(|value| value.as_str()))
         .or_else(|| data.get("decidedAt").and_then(|value| value.as_str()))
         .or_else(|| data.get("decided_at").and_then(|value| value.as_str()))
+        .or_else(|| data.get("observedAt").and_then(|value| value.as_str()))
+        .or_else(|| data.get("observed_at").and_then(|value| value.as_str()))
         .or_else(|| data.get("createdAt").and_then(|value| value.as_str()))
         .or_else(|| data.get("created_at").and_then(|value| value.as_str()))
         .or_else(|| data.get("openedAt").and_then(|value| value.as_str()))

@@ -165,6 +165,18 @@ pub enum BrokerError {
         detail: String,
     },
 
+    /// The provider returned a JSON-RPC response whose correlation id did not
+    /// match the request id, so the body cannot be trusted to answer this call.
+    #[error("endpoint {endpoint} returned JSON-RPC id {got} for request id {expected}")]
+    IdMismatch {
+        /// The endpoint that responded.
+        endpoint: String,
+        /// The request's JSON-RPC id.
+        expected: String,
+        /// The (mismatched) id the response carried.
+        got: String,
+    },
+
     /// The provider returned a JSON-RPC error envelope.
     #[error("endpoint {endpoint} JSON-RPC error {code}: {message}")]
     JsonRpc {
@@ -174,17 +186,6 @@ pub enum BrokerError {
         code: i64,
         /// The JSON-RPC error message.
         message: String,
-    },
-
-    /// A provider answered with a JSON-RPC id that does not match the request.
-    #[error("endpoint {endpoint} returned JSON-RPC id {got}; expected {expected}")]
-    IdMismatch {
-        /// The endpoint that responded.
-        endpoint: String,
-        /// The request id JMCP sent.
-        expected: String,
-        /// The response id the provider returned.
-        got: String,
     },
 
     /// A session initialize handshake did not yield a usable session id.

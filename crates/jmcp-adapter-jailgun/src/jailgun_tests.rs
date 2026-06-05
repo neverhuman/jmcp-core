@@ -552,6 +552,120 @@ fn review_packet_rejects_prompt_text_leakage() {
     let _ = fs::remove_dir_all(dir);
 }
 
+#[test]
+fn accepted_run_requires_only_events_and_summary_url() {
+    // A leaner-but-valid 202 body that carries the two fields the success path
+    // actually consumes (events_jsonl + summary_url) must deserialize. Jailgun is
+    // free to omit the optional bookkeeping fields, and a stricter schema would
+    // abort an otherwise-runnable accept.
+    let body = r#"{
+      "events_jsonl":"events.jsonl",
+      "summary_url":"/api/runs/run-1/agent-summary"
+    }"#;
+
+    let accepted: JailgunAcceptedRun =
+        serde_json::from_str(body).expect("lean 202 body must deserialize");
+
+    assert_eq!(accepted.events_jsonl, "events.jsonl");
+    assert_eq!(accepted.summary_url, "/api/runs/run-1/agent-summary");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn summary_mcp_prompt_leak_is_not_masked_by_rest() {
+    // The MCP path returns a forbidden payload (leaked prompt text). A clean REST
+    // summary follows. Falling back to REST here would mask the leak, so the
+    // overall result must be the leak error rather than the clean REST summary.
+    let leaking_mcp = r#"{
+      "jsonrpc":"2.0",
+      "id":1,
+      "result":{
+        "structuredContent":{
+          "version":1,
+          "run_id":"run-1",
+          "status":"succeeded",
+          "prompt_ref":"jmcp://prompt/1",
+          "prompt":"leak",
+          "events_jsonl":"events.jsonl"
+        }
+      }
+    }"#;
+    let clean_rest = r#"{
+      "version":1,
+      "run_id":"run-1",
+      "status":"succeeded",
+      "prompt_ref":"jmcp://prompt/1",
+      "events_jsonl":"events.jsonl"
+    }"#;
+    let (base_url, _request_rx) = scripted_server(vec![
+        ("HTTP/1.1 200 OK", leaking_mcp),
+        ("HTTP/1.1 200 OK", clean_rest),
+    ]);
+    let _guard = env_lock();
+    std::env::set_var(jailgun_allowed_policy_env(), &base_url);
+    let client = HttpJailgunRunClient::new(&base_url, "secret");
+
+    let error = client
+        .wait_for_summary("/api/runs/run-1/agent-summary", Duration::from_secs(1))
+        .await
+        .expect_err("a leaked MCP prompt must not be masked by a clean REST summary");
+
+    assert!(
+        error.to_string().contains("prompt text key"),
+        "unexpected error: {error}"
+    );
+    std::env::remove_var(jailgun_allowed_policy_env());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn summary_rest_keeps_polling_on_non_terminal_status() {
+    // A 200 carrying a non-terminal status (queued) must not be treated as the
+    // final summary; the client must keep polling until a terminal status lands.
+    let queued = r#"{
+      "version":1,
+      "run_id":"run-1",
+      "status":"queued",
+      "prompt_ref":"jmcp://prompt/1",
+      "events_jsonl":"events.jsonl"
+    }"#;
+    let succeeded = r#"{
+      "version":1,
+      "run_id":"run-1",
+      "status":"succeeded",
+      "prompt_ref":"jmcp://prompt/1",
+      "events_jsonl":"events.jsonl"
+    }"#;
+    // First connection is the MCP probe (503 -> REST fallback), then two REST
+    // polls: the queued non-terminal body, then the terminal succeeded body.
+    let (base_url, request_rx) = scripted_server(vec![
+        (
+            "HTTP/1.1 503 Service Unavailable",
+            r#"{"error":"mcp-down"}"#,
+        ),
+        ("HTTP/1.1 200 OK", queued),
+        ("HTTP/1.1 200 OK", succeeded),
+    ]);
+    let _guard = env_lock();
+    std::env::set_var(jailgun_allowed_policy_env(), &base_url);
+    let client = HttpJailgunRunClient::new(&base_url, "secret");
+
+    let summary = client
+        .wait_for_summary("/api/runs/run-1/agent-summary", Duration::from_secs(2))
+        .await
+        .expect("a queued 200 must keep polling until terminal");
+
+    assert_eq!(summary.status, "succeeded");
+    assert!(request_rx.recv().unwrap().starts_with("POST /mcp HTTP/1.1"));
+    assert!(request_rx
+        .recv()
+        .unwrap()
+        .starts_with("GET /api/runs/run-1/agent-summary HTTP/1.1"));
+    assert!(request_rx
+        .recv()
+        .unwrap()
+        .starts_with("GET /api/runs/run-1/agent-summary HTTP/1.1"));
+    std::env::remove_var(jailgun_allowed_policy_env());
+}
+
 #[derive(Debug)]
 struct FakeRunClient {
     include_receipt: bool,
@@ -750,3 +864,22 @@ fn make_executable(path: &std::path::Path) {
 
 #[cfg(not(unix))]
 fn make_executable(_path: &std::path::Path) {}
+
+#[test]
+fn debug_output_redacts_ingest_token() {
+    let client = HttpJailgunRunClient::new("http://127.0.0.1:1", "super-secret-token");
+    let rendered = format!("{client:?}");
+    assert!(
+        !rendered.contains("super-secret-token"),
+        "Debug must not leak the ingest token: {rendered}"
+    );
+    assert!(
+        rendered.contains("<redacted>"),
+        "Debug should mark the token as redacted: {rendered}"
+    );
+    // base_url is non-sensitive and should still be visible for diagnostics.
+    assert!(
+        rendered.contains("127.0.0.1"),
+        "base_url should remain: {rendered}"
+    );
+}

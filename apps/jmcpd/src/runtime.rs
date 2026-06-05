@@ -15,6 +15,36 @@ use crate::voice_runtime::VoiceContext;
 
 const DEFAULT_API_BIND: &str = "127.0.0.1:18877";
 const JERYU_PROTECTED_PORTS: &[u16] = &[2224, 8787, 8799, 8929, 18787, 18788, 19800];
+const ALLOW_NON_LOOPBACK_ENV: &str = "JMCP_ALLOW_NON_LOOPBACK_BIND";
+
+/// Validate a resolved bind address against JMCP's trust boundary.
+///
+/// Loopback-only is the trust boundary: the resolved bind must be a loopback
+/// address (`127.0.0.0/8` or `::1`) unless the operator explicitly opts in to a
+/// non-loopback bind via `JMCP_ALLOW_NON_LOOPBACK_BIND=1`. Protected Jeryu ports
+/// are always refused regardless of the opt-in.
+pub(crate) fn validate_bind(addr: SocketAddr, allow_non_loopback: bool) -> Result<()> {
+    if JERYU_PROTECTED_PORTS.contains(&addr.port()) {
+        anyhow::bail!(
+            "JMCP_API_BIND must not use Jeryu protected port {}",
+            addr.port()
+        );
+    }
+    if !addr.ip().is_loopback() && !allow_non_loopback {
+        anyhow::bail!(
+            "JMCP_API_BIND resolves to non-loopback address {} but loopback-only is the trust boundary; set {}=1 to opt in",
+            addr.ip(),
+            ALLOW_NON_LOOPBACK_ENV
+        );
+    }
+    Ok(())
+}
+
+fn allow_non_loopback_from_env() -> bool {
+    std::env::var(ALLOW_NON_LOOPBACK_ENV)
+        .map(|v| v == "1")
+        .unwrap_or(false)
+}
 
 #[derive(Debug, Parser)]
 struct Args {
@@ -57,29 +87,12 @@ pub(crate) async fn run_from_env() -> Result<()> {
 }
 
 async fn run(args: Args) -> Result<()> {
-    if JERYU_PROTECTED_PORTS.contains(&args.listen.port()) {
-        anyhow::bail!(
-            "JMCP_API_BIND must not use Jeryu protected port {}",
-            args.listen.port()
-        );
-    }
-    if !args.listen.ip().is_loopback() && !allow_non_loopback_bind() {
-        anyhow::bail!(
-            "JMCP_API_BIND must stay on loopback unless JMCP_ALLOW_NON_LOOPBACK_BIND=1 is set"
-        );
-    }
+    validate_bind(args.listen, allow_non_loopback_from_env())?;
     let store = SqliteStore::open(&args.database)?;
     let state = AppState::new(store);
     start_telegram_poll(&args, state.clone())?;
     start_dispatcher(&args, state.clone());
     serve_api(args, state).await
-}
-
-fn allow_non_loopback_bind() -> bool {
-    std::env::var("JMCP_ALLOW_NON_LOOPBACK_BIND")
-        .ok()
-        .map(|value| matches!(value.as_str(), "1" | "true" | "TRUE" | "yes" | "YES"))
-        .unwrap_or(false)
 }
 
 fn start_telegram_poll(args: &Args, state: AppState) -> Result<()> {

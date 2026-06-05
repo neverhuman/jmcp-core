@@ -6,13 +6,17 @@ use serde_json::Value;
 #[derive(Debug, Deserialize)]
 pub(crate) struct JailgunAcceptedRun {
     #[allow(dead_code)]
+    #[serde(default)]
     pub(crate) run_id: String,
     #[allow(dead_code)]
+    #[serde(default)]
     pub(crate) status: String,
     #[allow(dead_code)]
+    #[serde(default)]
     pub(crate) summary_json: String,
     pub(crate) events_jsonl: String,
     #[allow(dead_code)]
+    #[serde(default)]
     pub(crate) run_url: String,
     pub(crate) summary_url: String,
 }

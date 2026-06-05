@@ -212,6 +212,13 @@ fn evidence_for(run: &JeryuCiRun) -> Vec<Evidence> {
         uri: format!("jeryu://ci/run/{}", run.run_id),
         captured_at: now,
     }];
+    if let Some(status) = &run.status {
+        evidence.push(Evidence {
+            kind: "jeryu.ci-run.status".to_owned(),
+            uri: format!("jeryu://ci/run/{}/status/{status}", run.run_id),
+            captured_at: now,
+        });
+    }
     if let Some(commit) = &run.commit_sha {
         evidence.push(Evidence {
             kind: "jeryu.ci-run.commit".to_owned(),
@@ -220,31 +227,54 @@ fn evidence_for(run: &JeryuCiRun) -> Vec<Evidence> {
         });
     }
     for artifact in &run.artifacts {
+        let kind = if artifact.kind.is_empty() {
+            "unknown"
+        } else {
+            artifact.kind.as_str()
+        };
         let uri = match artifact.digest.as_deref() {
-            Some(digest) => format!("sha256:{digest}"),
+            Some(digest) => {
+                let bare = digest.strip_prefix("sha256:").unwrap_or(digest);
+                format!("jeryu://artifact/{}#sha256:{bare}", artifact.reference)
+            }
             None => artifact.reference.clone(),
         };
         evidence.push(Evidence {
-            kind: format!("jeryu.artifact.{}", artifact.kind),
+            kind: format!("jeryu.artifact.{kind}"),
             uri,
             captured_at: now,
         });
     }
-    // A deterministic digest over the run identity binds the evidence set to a
-    // concrete forge state for replay/audit.
-    let digest = hex::encode(Sha256::digest(
-        match run.status.as_deref() {
-            Some(status) => format!("{}|{}", run.run_id, status),
-            None => format!("{}|", run.run_id),
-        }
-        .as_bytes(),
-    ));
+    // A deterministic digest over the full run identity binds the evidence set
+    // to a concrete forge state for replay/audit: run id, status, commit, and
+    // every artifact (kind, reference, digest) are length-delimited so distinct
+    // forge states never collide.
+    let mut hasher = Sha256::new();
+    hasher.update(field(&run.run_id));
+    hasher.update(field(run.status.as_deref().unwrap_or("")));
+    hasher.update(field(run.commit_sha.as_deref().unwrap_or("")));
+    for artifact in &run.artifacts {
+        hasher.update(field(&artifact.kind));
+        hasher.update(field(&artifact.reference));
+        hasher.update(field(artifact.digest.as_deref().unwrap_or("")));
+    }
+    let digest = hex::encode(hasher.finalize());
     evidence.push(Evidence {
         kind: "jeryu.ci-run.digest".to_owned(),
         uri: format!("sha256:{digest}"),
         captured_at: now,
     });
     evidence
+}
+
+/// Length-delimit a field before hashing so that concatenated boundaries are
+/// unambiguous (e.g. `"ab"+"c"` cannot collide with `"a"+"bc"`).
+fn field(value: &str) -> Vec<u8> {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(8 + bytes.len());
+    out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+    out.extend_from_slice(bytes);
+    out
 }
 
 fn env_or(key: &str, default: &str) -> String {

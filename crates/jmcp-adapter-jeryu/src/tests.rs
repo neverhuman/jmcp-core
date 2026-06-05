@@ -82,7 +82,8 @@ async fn maps_ci_run_to_evidence() {
         .any(|e| e.kind == "jeryu.ci-run.commit" && e.uri == "jeryu://commit/deadbeef"));
     assert!(evidence
         .iter()
-        .any(|e| e.kind == "jeryu.artifact.junit" && e.uri == "sha256:abc"));
+        .any(|e| e.kind == "jeryu.artifact.junit"
+            && e.uri == "jeryu://artifact/junit.xml#sha256:abc"));
     assert!(evidence
         .iter()
         .any(|e| e.kind == "jeryu.ci-run.digest" && e.uri.starts_with("sha256:")));
@@ -127,6 +128,106 @@ async fn unreachable_forge_errors() {
     let adapter = JeryuAdapter::new(Arc::new(DownClient));
     let work_order = WorkOrder::submit("t/jeryu/e", "jeryu.ci", json!({"run_id": "run-42"}));
     assert!(adapter.execute(&work_order).await.is_err());
+}
+
+fn digest_uri(run: &JeryuCiRun) -> String {
+    evidence_for(run)
+        .into_iter()
+        .find(|e| e.kind == "jeryu.ci-run.digest")
+        .map(|e| e.uri)
+        .expect("digest evidence present")
+}
+
+#[test]
+fn digest_binds_commit_sha() {
+    // HIGH-1: two runs differing only in commit_sha must yield distinct digests.
+    let mut a = ok_run();
+    a.commit_sha = Some("aaaaaaa".to_owned());
+    let mut b = ok_run();
+    b.commit_sha = Some("bbbbbbb".to_owned());
+    assert_ne!(
+        digest_uri(&a),
+        digest_uri(&b),
+        "distinct commit_sha must produce distinct digests"
+    );
+}
+
+#[test]
+fn digest_binds_artifact_digest() {
+    // HIGH-1: two runs differing only in an artifact digest must differ.
+    let mut a = ok_run();
+    a.artifacts[0].digest = Some("aaa".to_owned());
+    let mut b = ok_run();
+    b.artifacts[0].digest = Some("bbb".to_owned());
+    assert_ne!(
+        digest_uri(&a),
+        digest_uri(&b),
+        "distinct artifact digests must produce distinct run digests"
+    );
+}
+
+#[test]
+fn failed_run_emits_status_evidence() {
+    // HIGH-2: a failed run emits explicit status-bearing evidence.
+    let mut run = ok_run();
+    run.status = Some("failure".to_owned());
+    let evidence = evidence_for(&run);
+    assert!(
+        evidence
+            .iter()
+            .any(|e| e.kind == "jeryu.ci-run.status"
+                && e.uri == "jeryu://ci/run/run-42/status/failure"),
+        "a run with a status must emit jeryu.ci-run.status evidence"
+    );
+}
+
+#[test]
+fn empty_artifact_kind_uses_unknown() {
+    // LOW-a: empty artifact.kind -> "jeryu.artifact.unknown", no trailing dot.
+    let mut run = ok_run();
+    run.artifacts[0].kind = String::new();
+    let evidence = evidence_for(&run);
+    assert!(
+        evidence.iter().any(|e| e.kind == "jeryu.artifact.unknown"),
+        "empty artifact kind must map to jeryu.artifact.unknown"
+    );
+    assert!(
+        !evidence.iter().any(|e| e.kind == "jeryu.artifact."),
+        "empty artifact kind must not produce a trailing-dot kind"
+    );
+}
+
+#[test]
+fn artifact_digest_not_double_prefixed() {
+    // LOW-b: an already sha256:-prefixed digest must not become sha256:sha256:.
+    let mut run = ok_run();
+    run.artifacts[0].digest = Some("sha256:abc".to_owned());
+    let evidence = evidence_for(&run);
+    assert!(
+        evidence
+            .iter()
+            .any(|e| e.kind == "jeryu.artifact.junit" && e.uri.contains("sha256:abc")),
+        "digest evidence missing"
+    );
+    assert!(
+        !evidence.iter().any(|e| e.uri.contains("sha256:sha256:")),
+        "digest must not be double-prefixed with sha256:"
+    );
+}
+
+#[test]
+fn artifact_reference_preserved_with_digest() {
+    // LOW-c: the reference is preserved even when a digest is present.
+    let mut run = ok_run();
+    run.artifacts[0].reference = "junit.xml".to_owned();
+    run.artifacts[0].digest = Some("abc".to_owned());
+    let evidence = evidence_for(&run);
+    assert!(
+        evidence
+            .iter()
+            .any(|e| e.kind == "jeryu.artifact.junit" && e.uri.contains("junit.xml")),
+        "artifact reference must be preserved even when a digest is present"
+    );
 }
 
 #[test]

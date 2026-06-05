@@ -1,5 +1,6 @@
 //! Secret-property coverage for persisted AppState surfaces.
 
+use super::secret_env_test_support::BearerEnvGuard;
 use super::*;
 use async_trait::async_trait;
 use chrono::Utc;
@@ -163,6 +164,9 @@ fn assert_no_sentinel(surface: &str, context: &str) {
 
 #[test]
 fn clean_runtime_persists_observation_without_any_secret() {
+    // Pin the shared bearer env stable for the broker call so a redaction-suite
+    // mutation can never race the token resolution inside `call_tool`.
+    let _guard = BearerEnvGuard::hold();
     let runtime = CannedRuntime::new(clean_outcome());
     let state = test_state().with_runtime(runtime.clone());
 
@@ -187,6 +191,7 @@ fn clean_runtime_persists_observation_without_any_secret() {
 
 #[test]
 fn runtime_call_arguments_never_carry_a_bearer() {
+    let _guard = BearerEnvGuard::hold();
     let runtime = CannedRuntime::new(clean_outcome());
     let state = test_state().with_runtime(runtime.clone());
 
@@ -212,6 +217,7 @@ fn runtime_call_arguments_never_carry_a_bearer() {
 
 #[test]
 fn reflected_bearer_must_not_land_in_any_persisted_record() {
+    let _guard = BearerEnvGuard::hold();
     let runtime = CannedRuntime::new(secret_echoing_outcome());
     let state = test_state().with_runtime(runtime.clone());
 

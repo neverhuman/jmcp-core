@@ -3,7 +3,11 @@ mod dispatch_tests;
 #[cfg(test)]
 mod replay_roundtrip_tests;
 #[cfg(test)]
+mod secret_env_test_support;
+#[cfg(test)]
 mod secret_persistence_tests;
+#[cfg(test)]
+mod secret_redaction_tests;
 #[cfg(test)]
 mod tests;
 

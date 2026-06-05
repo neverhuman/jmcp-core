@@ -118,6 +118,7 @@ async fn ci_run_to_evidence_invariants_hold_over_random_inputs() {
             panic!("iteration {i}: ci-run must deserialize: {err}\n{run_json}")
         });
         let expected_commit = run.commit_sha.clone();
+        let expected_status = run.status.clone();
         let artifact_count = run.artifacts.len();
 
         let adapter = jmcp_adapter_jeryu::JeryuAdapter::new(Arc::new(StubClient { run }));
@@ -156,6 +157,17 @@ async fn ci_run_to_evidence_invariants_hold_over_random_inputs() {
             "iteration {i}: digest node is sha256-prefixed",
         );
 
+        // Invariant: a status node iff the run carried a status.
+        let status_nodes = evidence
+            .iter()
+            .filter(|e| e.kind == "jeryu.ci-run.status")
+            .count();
+        assert_eq!(
+            status_nodes,
+            usize::from(expected_status.is_some()),
+            "iteration {i}: status node presence tracks run status",
+        );
+
         // Invariant: a commit node iff the run carried a commit sha.
         let commit_nodes = evidence
             .iter()
@@ -185,8 +197,12 @@ async fn ci_run_to_evidence_invariants_hold_over_random_inputs() {
             );
         }
 
-        // Invariant: total count is exactly run + digest + (commit?) + artifacts.
-        let expected_total = 2 + usize::from(expected_commit.is_some()) + artifact_count;
+        // Invariant: total count is exactly
+        // run + digest + (status?) + (commit?) + artifacts.
+        let expected_total = 2
+            + usize::from(expected_status.is_some())
+            + usize::from(expected_commit.is_some())
+            + artifact_count;
         assert_eq!(
             evidence.len(),
             expected_total,

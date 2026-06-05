@@ -50,11 +50,13 @@ struct Generated {
 
 /// Build a random worker `structuredContent` value in the router wire shape.
 fn random_structured(rng: &mut Rng) -> Generated {
-    let status = match rng.below(5) {
+    let status = match rng.below(7) {
         0 => "succeeded",
         1 => "failed",
-        2 => "running",
-        3 => "queued",
+        2 => "error",
+        3 => "cancelled",
+        4 => "running",
+        5 => "queued",
         _ => "",
     };
 
@@ -189,19 +191,21 @@ fn worker_outcome_invariants_hold_over_random_inputs() {
             );
         }
 
-        // Invariant: error is Some iff status == "failed", and is never empty
-        // even when no failures were listed.
+        // Invariant: error is Some when concrete failures were listed (any
+        // status) or the status is a terminal-failure status. The message is
+        // never empty even when no failures were listed.
+        let terminal_failure = matches!(gen.status, "failed" | "error" | "cancelled");
         assert_eq!(
             outcome.error.is_some(),
-            gen.status == "failed",
-            "iteration {i}: error presence tracks failed status",
+            gen.failure_count > 0 || terminal_failure,
+            "iteration {i}: error presence tracks failures or terminal-failure status",
         );
         if let Some(err) = &outcome.error {
             assert!(!err.is_empty(), "iteration {i}: error message non-empty");
             if gen.failure_count == 0 {
                 assert_eq!(
                     err, "jekko worker_run failed",
-                    "iteration {i}: empty failures -> default error",
+                    "iteration {i}: empty failures + terminal-failure -> default error",
                 );
             }
         }

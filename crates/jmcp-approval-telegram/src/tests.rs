@@ -235,3 +235,22 @@ fn voice_unknown_decision_rejected() {
         Err(TelegramApprovalError::UnknownDecision)
     );
 }
+
+#[test]
+fn redact_telegram_id_hides_raw_id_but_stays_stable() {
+    let raw_id: i64 = 123_456_789;
+    let redacted = redact_telegram_id(raw_id);
+    // The raw id must not appear anywhere in the redacted token.
+    assert!(
+        !redacted.contains("123456789"),
+        "redacted id must not leak the raw value: {redacted}"
+    );
+    assert!(
+        redacted.starts_with("tg#"),
+        "expected tg# prefix: {redacted}"
+    );
+    // Deterministic: same id -> same token (operators can correlate).
+    assert_eq!(redacted, redact_telegram_id(raw_id));
+    // Distinct ids -> distinct tokens.
+    assert_ne!(redacted, redact_telegram_id(raw_id + 1));
+}

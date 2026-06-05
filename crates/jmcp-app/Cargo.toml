@@ -23,4 +23,5 @@ tokio = { workspace = true }
 uuid.workspace = true
 
 [dev-dependencies]
+jmcp-adapter-jekko = { path = "../jmcp-adapter-jekko" }
 tokio = { workspace = true }

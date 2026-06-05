@@ -17,9 +17,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{sync::Arc, time::Duration};
 
+mod complete;
 mod config;
 mod worker_run;
 pub mod zyal;
+pub use complete::{jnoccio_complete, LightCompleter};
 use config::{
     env_or, DEFAULT_JEKKO_BASE_URL, DEFAULT_JNOCCIO_BASE_URL, DEFAULT_MODEL, DEFAULT_TIMEOUT_SECS,
 };

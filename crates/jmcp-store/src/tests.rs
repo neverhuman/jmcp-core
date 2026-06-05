@@ -994,3 +994,65 @@ fn search_memory_records_clamps_limit_to_one_hundred() {
         "an over-large limit is clamped to the 100-result ceiling",
     );
 }
+
+fn tool_observation_at(observed_at: chrono::DateTime<Utc>) -> ToolObservation {
+    ToolObservation {
+        id: Uuid::new_v4(),
+        call_id: Uuid::new_v4(),
+        capability_id: "jeryu.codegraph.query".to_owned(),
+        mode: ToolCallMode::DryRun,
+        status: ToolCallStatus::DryRunReady,
+        output: json!({ "dryRun": true }),
+        evidence: Vec::new(),
+        redacted: false,
+        replay_safe: true,
+        diagnostic_class: None,
+        plan_id: None,
+        plan_node_id: None,
+        observed_at,
+    }
+}
+
+#[test]
+fn tool_observations_keep_observed_at_order_after_projection_rebuild() {
+    let store = SqliteStore::in_memory().unwrap();
+    let anchor = migration_test_anchor();
+
+    // Record observations whose observed_at timestamps are intentionally out of
+    // insertion order. Before the record_updated_at fix the live write path fell
+    // back to Utc::now() (insertion order) while the replay/rebuild path read
+    // observedAt, so the two orderings diverged after a projection rebuild.
+    let offsets = [10_i64, 30, 5, 20, 15];
+    for offset in offsets {
+        let observation = tool_observation_at(anchor + Duration::seconds(offset));
+        store.record_tool_observation(&observation).unwrap();
+    }
+
+    let live: Vec<(Uuid, chrono::DateTime<Utc>)> = store
+        .list_tool_observations()
+        .unwrap()
+        .into_iter()
+        .map(|obs| (obs.id, obs.observed_at))
+        .collect();
+
+    // The live list must already be ordered by observed_at descending, proving
+    // the persisted updated_at column derives from observedAt rather than the
+    // write-time clock.
+    let mut expected = live.clone();
+    expected.sort_by(|a, b| b.1.cmp(&a.1));
+    assert_eq!(live, expected, "live order must be observed_at descending");
+
+    store.rebuild_work_order_projection_from_events().unwrap();
+
+    let rebuilt: Vec<(Uuid, chrono::DateTime<Utc>)> = store
+        .list_tool_observations()
+        .unwrap()
+        .into_iter()
+        .map(|obs| (obs.id, obs.observed_at))
+        .collect();
+
+    assert_eq!(
+        rebuilt, live,
+        "rebuilt projection order must match the live order (both observed_at desc)",
+    );
+}

@@ -48,8 +48,10 @@ pub(super) const HEADER_TOOL_NAME: &str = "Mcp-Name";
 /// A single MCP HTTP request to be delivered by an [`McpTransport`].
 ///
 /// `bearer` is the resolved token value (or `None`); an implementation that
-/// logs requests MUST NOT log this field.
-#[derive(Clone, Debug)]
+/// logs requests MUST NOT log this field. The [`std::fmt::Debug`] impl is
+/// manual and prints the bearer only as `<redacted>` / `None`, so the secret
+/// can never leak through a `{:?}` log line, panic message, or test snapshot.
+#[derive(Clone)]
 pub struct TransportRequest {
     /// Absolute URL to POST to.
     pub url: String,
@@ -59,6 +61,23 @@ pub struct TransportRequest {
     pub bearer: Option<String>,
     /// JSON-RPC request body.
     pub body: Value,
+}
+
+impl std::fmt::Debug for TransportRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Never print the token value: a present bearer is rendered as the fixed
+        // sentinel "<redacted>" so a `{:?}` of this struct cannot leak the secret.
+        let bearer = match self.bearer {
+            Some(_) => "<redacted>",
+            None => "None",
+        };
+        f.debug_struct("TransportRequest")
+            .field("url", &self.url)
+            .field("headers", &self.headers)
+            .field("bearer", &format_args!("{bearer}"))
+            .field("body", &self.body)
+            .finish()
+    }
 }
 
 /// The result of delivering a [`TransportRequest`].
