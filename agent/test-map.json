@@ -80,6 +80,10 @@
       "command": "just score",
       "purpose": "verify generated artifacts remain outside the authored surface"
     },
+    ".autonomy/": {
+      "command": "just score",
+      "purpose": "verify autonomy policy remains routed"
+    },
     ".claude/": {
       "command": "just score",
       "purpose": "verify Claude-facing instruction scaffolding remains routed"
@@ -120,6 +124,10 @@
       "command": "just fast",
       "purpose": "verify local Jeryu configuration stays routed"
     },
+    ".npmrc": {
+      "command": "just fast",
+      "purpose": "verify npm configuration remains routed"
+    },
     "README-jankurai-scaffold.md": {
       "command": "jankurai doctor --fail-on critical",
       "purpose": "verify scaffold marker does not hide missing control-plane files"
@@ -139,6 +147,10 @@
     "CHANGELOG.md": {
       "command": "just score",
       "purpose": "verify the changelog remains part of the release proof surface"
+    },
+    "ci-fast-push.sh": {
+      "command": "just fast",
+      "purpose": "verify local fast-push helper remains shell-parseable"
     },
     "CLAUDE.md": {
       "command": "just score",

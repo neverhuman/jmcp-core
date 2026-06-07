@@ -1,6 +1,6 @@
 # Screenshot Evidence
 
-The rendered UX lane keeps reviewable, committed screenshot artifacts here so the proof is not limited to an executable test.
+This directory is retained only for historical review notes from the pre-split workspace.
 
 ## Committed Artifacts
 
@@ -14,6 +14,4 @@ The rendered UX lane keeps reviewable, committed screenshot artifacts here so th
 
 ## Live Proof Host
 
-The executable UX proof host lives in `apps/web/`. Its Playwright lane writes fresh artifacts under `target/jankurai/ux-qa/`, while this directory keeps the curated screenshots that help reviewers inspect the intended shape of the cockpit.
-
-The Playwright lane also keeps aria snapshots under `apps/web/tests/rendered-ux.spec.ts-snapshots/` so the rendered states remain reviewable as both pixels and accessibility trees.
+Executable browser proof now belongs to the sibling `jmcp-web` repository. `jmcp-core` keeps only API and TUI proof receipts under `target/jankurai/`.

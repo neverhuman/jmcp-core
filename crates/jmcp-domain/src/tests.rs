@@ -147,6 +147,78 @@ fn control_plane_records_serialize_in_camel_case() {
 }
 
 #[test]
+fn voice_turn_serializes_in_camel_case_and_roundtrips_states() {
+    let turn = VoiceTurn {
+        id: Uuid::new_v4(),
+        turn_id: "turn_123".to_owned(),
+        session_id: Some("session_123".to_owned()),
+        channel: "voice".to_owned(),
+        speaker_id: "jmcp-voiced".to_owned(),
+        state: VoiceTurnState::AudioStarted,
+        transcript: "capture the transcript".to_owned(),
+        reply: "assistant reply".to_owned(),
+        confidence: 0.91,
+        tool_policy_decision: Some("allowed".to_owned()),
+        tool_name: Some("local-llm".to_owned()),
+        confirmation_required: true,
+        confirmation_evidence: vec![Evidence {
+            kind: "voice.transcript".to_owned(),
+            uri: "sha256:voice".to_owned(),
+            captured_at: Utc::now(),
+        }],
+        audio: VoiceTurnAudio {
+            input_hash: Some("sha256:input".to_owned()),
+            input_ref: Some("/tmp/turn/input.wav".to_owned()),
+            input_sample_rate: Some(16_000),
+            output_hash: Some("sha256:output".to_owned()),
+            output_ref: Some("/tmp/turn/output.wav".to_owned()),
+            output_sample_rate: Some(48_000),
+            fallback_voice: false,
+            voice_profile_hash: Some("sha256:profile".to_owned()),
+        },
+        metrics: VoiceTurnMetrics {
+            first_token_latency_ms: Some(120.0),
+            first_audio_latency_ms: Some(340.0),
+            asr_rtf: Some(0.5),
+            tts_rtf: Some(0.8),
+            underruns: 1,
+            clipping_count: 2,
+        },
+        error_class: None,
+        created_at: Utc::now(),
+        updated_at: Utc::now(),
+        completed_at: Some(Utc::now()),
+    };
+
+    let turn_json = serde_json::to_value(turn.clone()).unwrap();
+    assert!(turn_json.get("turnId").is_some());
+    assert!(turn_json.get("sessionId").is_some());
+    assert!(turn_json.get("speakerId").is_some());
+    assert!(turn_json.get("toolPolicyDecision").is_some());
+    assert!(turn_json.get("confirmationEvidence").is_some());
+    assert!(turn_json.get("completedAt").is_some());
+
+    let roundtrip: VoiceTurn = serde_json::from_value(turn_json).unwrap();
+    assert_eq!(roundtrip, turn);
+
+    for state in [
+        VoiceTurnState::Started,
+        VoiceTurnState::Transcribed,
+        VoiceTurnState::ReasoningStarted,
+        VoiceTurnState::ToolCandidate,
+        VoiceTurnState::ConfirmationRequested,
+        VoiceTurnState::AudioStarted,
+        VoiceTurnState::Completed,
+        VoiceTurnState::Interrupted,
+        VoiceTurnState::Failed,
+    ] {
+        let encoded = serde_json::to_string(&state).unwrap();
+        let decoded: VoiceTurnState = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, state);
+    }
+}
+
+#[test]
 fn domain_error_repair_context_is_agent_readable() {
     let err = DomainError::lease_expired();
     let repair = err.repair_context();

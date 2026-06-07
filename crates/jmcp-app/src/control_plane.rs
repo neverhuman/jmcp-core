@@ -1,6 +1,6 @@
 use crate::control_plane_samples::{
     attention_inbox_sample, incident_records_sample, inventory_cards_sample, memory_records_sample,
-    promotion_decisions_sample, voice_sessions_sample,
+    promotion_decisions_sample, voice_sessions_sample, voice_turns_sample,
 };
 use crate::microtasks::{local_model_roots, MICROTASK_COUNT};
 use crate::runtime_health::{
@@ -9,8 +9,9 @@ use crate::runtime_health::{
 use crate::{AppResult, AppState};
 use jmcp_domain::{
     AttentionPacket, IncidentRecord, InventoryCard, InventoryCardKind, MemoryRecord,
-    PromotionDecision, VoiceSession,
+    PromotionDecision, VoiceSession, VoiceTurn, VoiceTurnState,
 };
+use serde_json::{json, Value};
 use uuid::Uuid;
 
 impl AppState {
@@ -25,6 +26,26 @@ impl AppState {
         } else {
             Ok(sessions)
         }
+    }
+
+    pub fn voice_turns(&self) -> AppResult<Vec<VoiceTurn>> {
+        let turns = self.store.lock().expect("store lock").list_voice_turns()?;
+        if turns.is_empty() {
+            Ok(voice_turns_sample())
+        } else {
+            Ok(turns)
+        }
+    }
+
+    pub fn voice_text(&self) -> AppResult<Vec<Value>> {
+        let turn_records = self.store.lock().expect("store lock").list_voice_turns()?;
+        if turn_records.is_empty() {
+            return Ok(voice_sessions_sample()
+                .into_iter()
+                .map(voice_text_from_session)
+                .collect());
+        }
+        Ok(turn_records.into_iter().map(voice_text_from_turn).collect())
     }
 
     pub fn attention_inbox(&self) -> AppResult<Vec<AttentionPacket>> {
@@ -100,6 +121,14 @@ impl AppState {
         Ok(())
     }
 
+    pub fn record_voice_turn(&self, turn: &VoiceTurn) -> AppResult<()> {
+        self.store
+            .lock()
+            .expect("store lock")
+            .record_voice_turn(turn)?;
+        Ok(())
+    }
+
     pub fn record_attention_packet(&self, packet: &AttentionPacket) -> AppResult<()> {
         self.store
             .lock()
@@ -139,6 +168,116 @@ impl AppState {
             .record_incident_record(incident)?;
         Ok(())
     }
+}
+
+fn voice_text_from_turn(turn: VoiceTurn) -> Value {
+    let source_ref = turn
+        .audio
+        .output_ref
+        .clone()
+        .or(turn.audio.input_ref.clone())
+        .unwrap_or_else(|| format!("voice.turn:{}", turn.turn_id));
+    let state = voice_state_from_turn_state(turn.state);
+    let requires_response = turn.confirmation_required
+        || matches!(
+            turn.state,
+            VoiceTurnState::ConfirmationRequested | VoiceTurnState::ToolCandidate
+        );
+    let transcript = if turn.transcript.trim().is_empty() {
+        turn.reply.clone()
+    } else {
+        turn.transcript.clone()
+    };
+    let title = if !turn.reply.trim().is_empty() {
+        preview_text(&turn.reply, 60)
+    } else if !turn.transcript.trim().is_empty() {
+        preview_text(&turn.transcript, 60)
+    } else {
+        format!("Voice turn {}", turn.turn_id)
+    };
+    json!({
+        "interaction_id": turn.turn_id,
+        "channel": turn.channel,
+        "speaker_id": turn.speaker_id,
+        "title": title,
+        "voice_state": state,
+        "transcript": transcript,
+        "intent": turn.tool_name.clone().unwrap_or_else(|| "assistant_turn".to_owned()),
+        "confidence": turn.confidence,
+        "confirmation_phrase": turn
+            .confirmation_evidence
+            .first()
+            .map(|evidence| evidence.uri.clone())
+            .filter(|uri| !uri.is_empty()),
+        "requires_response": requires_response,
+        "decision_options": if requires_response {
+            vec!["confirm", "deny"]
+        } else {
+            Vec::<&str>::new()
+        },
+        "updated_at": turn.updated_at.to_rfc3339(),
+        "source_ref": source_ref,
+        "summary": if turn.reply.trim().is_empty() {
+            Value::Null
+        } else {
+            json!(turn.reply.clone())
+        },
+    })
+}
+
+fn voice_text_from_session(session: VoiceSession) -> Value {
+    json!({
+        "interaction_id": session.id.to_string(),
+        "channel": session.channel,
+        "speaker_id": session.channel.clone(),
+        "title": preview_text(&session.transcript, 60),
+        "voice_state": voice_state_from_session_state(session.state),
+        "transcript": session.transcript,
+        "intent": format!("{:?}", session.candidate.decision).to_lowercase(),
+        "confidence": session.confidence,
+        "confirmation_phrase": session
+            .candidate
+            .confirmation_token
+            .clone()
+            .filter(|token| !token.is_empty()),
+        "requires_response": matches!(session.state, jmcp_domain::VoiceSessionState::Candidate),
+        "decision_options": if matches!(session.state, jmcp_domain::VoiceSessionState::Candidate) {
+            vec!["approve", "deny"]
+        } else {
+            Vec::<&str>::new()
+        },
+        "updated_at": session.updated_at.to_rfc3339(),
+        "source_ref": format!("voice.session:{}", session.id),
+        "summary": Value::Null,
+    })
+}
+
+fn voice_state_from_turn_state(state: VoiceTurnState) -> &'static str {
+    match state {
+        VoiceTurnState::Started
+        | VoiceTurnState::Transcribed
+        | VoiceTurnState::ReasoningStarted
+        | VoiceTurnState::ToolCandidate
+        | VoiceTurnState::ConfirmationRequested
+        | VoiceTurnState::AudioStarted => "draft",
+        VoiceTurnState::Completed => "confirmed",
+        VoiceTurnState::Interrupted | VoiceTurnState::Failed => "denied",
+    }
+}
+
+fn voice_state_from_session_state(state: jmcp_domain::VoiceSessionState) -> &'static str {
+    match state {
+        jmcp_domain::VoiceSessionState::Candidate => "draft",
+        jmcp_domain::VoiceSessionState::Confirmed => "confirmed",
+        jmcp_domain::VoiceSessionState::Rejected
+        | jmcp_domain::VoiceSessionState::Quarantined
+        | jmcp_domain::VoiceSessionState::Expired => "denied",
+    }
+}
+
+fn preview_text(text: &str, limit: usize) -> String {
+    let clean = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    clean.chars().take(limit).collect()
 }
 
 fn with_runtime_inventory(mut cards: Vec<InventoryCard>) -> Vec<InventoryCard> {

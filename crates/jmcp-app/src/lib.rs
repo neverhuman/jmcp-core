@@ -33,7 +33,7 @@ use uuid::Uuid;
 pub use approval_flow::{local_actor, telegram_actor, telegram_approver};
 pub use control_plane_samples::{
     attention_inbox_sample, incident_records_sample, inventory_cards_sample, memory_records_sample,
-    promotion_decisions_sample, voice_sessions_sample,
+    promotion_decisions_sample, voice_sessions_sample, voice_turns_sample,
 };
 pub use dispatch::{DispatchReport, MicrotaskExecutor};
 

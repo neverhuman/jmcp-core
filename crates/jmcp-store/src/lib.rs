@@ -8,7 +8,7 @@ mod tests;
 use jmcp_domain::{
     AdapterHealth, Approval, ApprovalChallenge, AttentionPacket, EffectLedgerEntry, Evidence,
     IncidentRecord, InventoryCard, Lease, MemoryRecord, PromotionDecision, ReplayCheckpoint,
-    VoiceSession, WorkOrder,
+    VoiceSession, VoiceTurn, WorkOrder,
 };
 use projection::{
     append_event_on, project_adapter_health_on, project_approval_challenge_on, project_approval_on,
@@ -218,6 +218,10 @@ impl SqliteStore {
 
     pub fn record_voice_session(&self, session: &VoiceSession) -> StoreResult<()> {
         self.record_control_plane("voice_session", "voice.session.recorded", session)
+    }
+
+    pub fn record_voice_turn(&self, turn: &VoiceTurn) -> StoreResult<()> {
+        self.record_control_plane("voice_turn", "voice.turn.recorded", turn)
     }
 
     pub fn record_attention_packet(&self, packet: &AttentionPacket) -> StoreResult<()> {

@@ -1,7 +1,7 @@
 use jmcp_domain::{
     AdapterHealth, Approval, ApprovalChallenge, AttentionPacket, EffectLedgerEntry, Evidence,
     IncidentRecord, InventoryCard, Lease, MemoryRecord, PromotionDecision, ReplayCheckpoint,
-    VoiceSession, WorkOrder,
+    VoiceSession, VoiceTurn, WorkOrder,
 };
 use rusqlite::OptionalExtension;
 use uuid::Uuid;
@@ -68,6 +68,10 @@ impl SqliteStore {
 
     pub fn list_voice_sessions(&self) -> StoreResult<Vec<VoiceSession>> {
         self.list_control_plane("voice_session")
+    }
+
+    pub fn list_voice_turns(&self) -> StoreResult<Vec<VoiceTurn>> {
+        self.list_control_plane("voice_turn")
     }
 
     pub fn list_attention_packets(&self) -> StoreResult<Vec<AttentionPacket>> {
@@ -178,6 +182,8 @@ fn record_updated_at(data: &serde_json::Value) -> StoreResult<String> {
         .or_else(|| data.get("opened_at").and_then(|value| value.as_str()))
         .or_else(|| data.get("startedAt").and_then(|value| value.as_str()))
         .or_else(|| data.get("started_at").and_then(|value| value.as_str()))
+        .or_else(|| data.get("completedAt").and_then(|value| value.as_str()))
+        .or_else(|| data.get("completed_at").and_then(|value| value.as_str()))
     else {
         return Ok(chrono::Utc::now().to_rfc3339());
     };

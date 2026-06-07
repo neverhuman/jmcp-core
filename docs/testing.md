@@ -16,7 +16,7 @@ The audit-facing lane map is kept in `agent/proof-lanes.toml`. The test map in `
 - **Security:** Prove secret redaction, approval enforcement, adapter boundary checks, and replay side-effect safety.
 - **Operations:** Prove cold start, restart, database reuse, audit export, and degraded-mode behavior.
 - **Reproducibility:** Prove committed fixtures and generated zones are sufficient to reproduce claims locally.
-- **Rendered UX:** Prove the live cockpit UI and the `apps/web` proof host with Playwright screenshots and accessibility checks.
+- **UI contract delegation:** `jmcp-core` proves API and TUI contracts. Browser UI proof belongs to the sibling `jmcp-web` repository.
 
 ## Control-Plane Proofs
 
@@ -76,8 +76,14 @@ The standard rerun commands are:
 - `just release-readiness`
 - `cargo test --workspace --all-targets --locked`
 - `npm --workspace @jmcp/cockpit run build`
-- `npm --prefix apps/web run build`
-- `npm --prefix apps/web run test:ux`
+
+## Agent-Friendly Exception Pattern
+
+- purpose: make failed gates repairable without hidden context.
+- reason: each failure should name the lane, artifact, owner route, and rerun command.
+- common fixes: rerun `just score`, rerun `just security`, repair `agent/test-map.json`, or update the boundary manifest and rerun the smallest lane.
+- docs_url: `docs/testing.md#repair-receipts`
+- repair_hint: use the failing finding path to choose the smallest `agent/test-map.json` command.
 
 ## Launch Gate Evidence
 

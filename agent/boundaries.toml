@@ -19,7 +19,7 @@ forbidden_domain_imports = [
 ]
 
 [typescript]
-web_paths = ["apps/web", "packages/web", "packages/ui"]
+web_paths = []
 forbidden_web_imports = ["sqlx", "pg", "postgres", "mysql", "better-sqlite3", "@aws-sdk/client-s3"]
 generated_contract_paths = ["contracts/generated"]
 

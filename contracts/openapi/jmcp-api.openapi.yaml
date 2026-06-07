@@ -152,6 +152,11 @@ paths:
       operationId: recordVoiceAuthorityTurn
       responses:
         "200": { description: Recorded voice turn. }
+  /voice/brain/manifest:
+    get:
+      operationId: getVoiceBrainManifest
+      responses:
+        "200": { description: Core-owned voice brain manifest. }
   /voice/brain/approvals:
     get:
       operationId: listVoiceBrainApprovals
@@ -333,4 +338,3 @@ components:
   schemas:
     JsonValue:
       description: JSON payload serialized from JMCP Rust domain types.
-

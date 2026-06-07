@@ -13,4 +13,4 @@ Review notes:
 - the state switcher is visible before interaction;
 - each required proof state is captured as a full-frame screenshot;
 - the success state reuses the live cockpit UI instead of a separate mock shell;
-- aria snapshots for the proof states live in `apps/web/tests/rendered-ux.spec.ts-snapshots/`.
+- browser-state accessibility snapshots live in the sibling `jmcp-web` repository.

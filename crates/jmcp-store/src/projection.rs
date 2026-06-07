@@ -2,7 +2,8 @@ use crate::StoreResult;
 use chrono::Utc;
 use jmcp_domain::{
     AdapterHealth, Approval, ApprovalChallenge, AttentionPacket, EffectLedgerEntry, Evidence,
-    IncidentRecord, InventoryCard, Lease, MemoryRecord, PromotionDecision, VoiceSession, WorkOrder,
+    IncidentRecord, InventoryCard, Lease, MemoryRecord, PromotionDecision, VoiceSession, VoiceTurn,
+    WorkOrder,
 };
 use rusqlite::{params, Connection};
 use serde_json::Value;
@@ -19,6 +20,7 @@ pub(crate) struct ReplayProjection {
     pub(crate) adapter_health: Vec<AdapterHealth>,
     pub(crate) effects: Vec<EffectLedgerEntry>,
     pub(crate) voice_sessions: Vec<VoiceSession>,
+    pub(crate) voice_turns: HashMap<Uuid, VoiceTurn>,
     pub(crate) attention_packets: Vec<AttentionPacket>,
     pub(crate) memory_records: Vec<MemoryRecord>,
     pub(crate) inventory_cards: Vec<InventoryCard>,

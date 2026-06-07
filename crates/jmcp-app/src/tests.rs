@@ -2,8 +2,9 @@ use super::*;
 use chrono::Duration as ChronoDuration;
 use jcp_core::Subject;
 use jmcp_domain::{
-    ApprovalChallengeState, ApprovalDecision, AutonomousActionOverrides, HealthLevel,
-    MicrotaskOverrides, WorkOrderStatus,
+    ApprovalChallengeState, ApprovalDecision, AutonomousActionOverrides, Evidence, HealthLevel,
+    MicrotaskOverrides, VoiceTurn, VoiceTurnAudio, VoiceTurnMetrics, VoiceTurnState,
+    WorkOrderStatus,
 };
 use serde_json::json;
 use std::{
@@ -142,6 +143,10 @@ fn blank_control_plane_surfaces_use_deterministic_samples() {
         Uuid::parse_str("11111111-1111-4111-8111-111111111111").unwrap()
     );
     assert_eq!(
+        state.voice_turns().unwrap()[0].id,
+        Uuid::parse_str("11111111-1111-4111-8111-111111111113").unwrap()
+    );
+    assert_eq!(
         state.attention_inbox().unwrap()[0].id,
         Uuid::parse_str("33333333-3333-4333-8333-333333333333").unwrap()
     );
@@ -166,6 +171,215 @@ fn blank_control_plane_surfaces_use_deterministic_samples() {
         state.incident_records().unwrap()[0].id,
         Uuid::parse_str("77777777-7777-4777-8777-777777777771").unwrap()
     );
+}
+
+#[test]
+fn voice_text_uses_turns_when_present_and_legacy_sessions_when_empty() {
+    let state = AppState::new(SqliteStore::in_memory().unwrap());
+
+    let legacy_threads = state.voice_text().unwrap();
+    assert_eq!(
+        legacy_threads[0]["interaction_id"],
+        "11111111-1111-4111-8111-111111111111"
+    );
+    assert_eq!(legacy_threads[0]["voice_state"], "confirmed");
+
+    let anchor = chrono::DateTime::parse_from_rfc3339("2025-01-01T12:00:00Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    let completed = VoiceTurn {
+        id: Uuid::new_v4(),
+        turn_id: "turn-completed".to_owned(),
+        session_id: Some("session-completed".to_owned()),
+        channel: "voice".to_owned(),
+        speaker_id: "jmcp-voiced".to_owned(),
+        state: VoiceTurnState::Completed,
+        transcript: "approve the deployment".to_owned(),
+        reply: "deployment approved".to_owned(),
+        confidence: 0.94,
+        tool_policy_decision: Some("allowed".to_owned()),
+        tool_name: Some("local-llm".to_owned()),
+        confirmation_required: false,
+        confirmation_evidence: vec![Evidence {
+            kind: "voice.transcript".to_owned(),
+            uri: "sha256:turn-completed".to_owned(),
+            captured_at: anchor,
+        }],
+        audio: VoiceTurnAudio {
+            input_hash: Some("sha256:input".to_owned()),
+            input_ref: Some("/tmp/input.wav".to_owned()),
+            input_sample_rate: Some(16_000),
+            output_hash: Some("sha256:output".to_owned()),
+            output_ref: Some("/tmp/output.wav".to_owned()),
+            output_sample_rate: Some(48_000),
+            fallback_voice: false,
+            voice_profile_hash: Some("sha256:profile".to_owned()),
+        },
+        metrics: VoiceTurnMetrics {
+            first_token_latency_ms: Some(101.0),
+            first_audio_latency_ms: Some(303.0),
+            asr_rtf: Some(0.4),
+            tts_rtf: Some(0.6),
+            underruns: 0,
+            clipping_count: 0,
+        },
+        error_class: None,
+        created_at: anchor,
+        updated_at: anchor,
+        completed_at: Some(anchor),
+    };
+    let interrupted = VoiceTurn {
+        id: Uuid::new_v4(),
+        turn_id: "turn-interrupted".to_owned(),
+        session_id: Some("session-interrupted".to_owned()),
+        channel: "text".to_owned(),
+        speaker_id: "assistant".to_owned(),
+        state: VoiceTurnState::Interrupted,
+        transcript: "pause the bridge write lease".to_owned(),
+        reply: String::new(),
+        confidence: 0.72,
+        tool_policy_decision: Some("requires_confirmation".to_owned()),
+        tool_name: None,
+        confirmation_required: true,
+        confirmation_evidence: vec![Evidence {
+            kind: "voice.transcript".to_owned(),
+            uri: "sha256:turn-interrupted".to_owned(),
+            captured_at: anchor,
+        }],
+        audio: VoiceTurnAudio {
+            input_hash: Some("sha256:input-2".to_owned()),
+            input_ref: Some("/tmp/input-2.wav".to_owned()),
+            input_sample_rate: Some(16_000),
+            output_hash: None,
+            output_ref: None,
+            output_sample_rate: None,
+            fallback_voice: true,
+            voice_profile_hash: Some("sha256:profile-2".to_owned()),
+        },
+        metrics: VoiceTurnMetrics {
+            first_token_latency_ms: Some(150.0),
+            first_audio_latency_ms: None,
+            asr_rtf: Some(0.5),
+            tts_rtf: None,
+            underruns: 1,
+            clipping_count: 1,
+        },
+        error_class: Some("barge_in".to_owned()),
+        created_at: anchor,
+        updated_at: anchor + chrono::Duration::seconds(1),
+        completed_at: Some(anchor + chrono::Duration::seconds(1)),
+    };
+
+    state.record_voice_turn(&completed).unwrap();
+    state.record_voice_turn(&interrupted).unwrap();
+
+    let threads = state.voice_text().unwrap();
+    assert_eq!(threads.len(), 2);
+    assert_eq!(threads[0]["interaction_id"], "turn-interrupted");
+    assert_eq!(threads[0]["voice_state"], "denied");
+    assert_eq!(threads[0]["requires_response"], true);
+    assert_eq!(threads[1]["interaction_id"], "turn-completed");
+    assert_eq!(threads[1]["voice_state"], "confirmed");
+    assert_eq!(threads[1]["transcript"], "approve the deployment");
+    assert_eq!(threads[1]["summary"], "deployment approved");
+}
+
+#[test]
+fn voice_turn_progression_persists_core_states_and_evidence_timestamps() {
+    let state = AppState::new(SqliteStore::in_memory().unwrap());
+    let anchor = chrono::DateTime::parse_from_rfc3339("2025-01-01T12:00:00Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    let mut turn = VoiceTurn {
+        id: Uuid::new_v4(),
+        turn_id: "turn-audio".to_owned(),
+        session_id: Some("session-audio".to_owned()),
+        channel: "voice".to_owned(),
+        speaker_id: "jmcp-voiced".to_owned(),
+        state: VoiceTurnState::Started,
+        transcript: String::new(),
+        reply: String::new(),
+        confidence: 0.0,
+        tool_policy_decision: None,
+        tool_name: None,
+        confirmation_required: false,
+        confirmation_evidence: vec![Evidence {
+            kind: "voice.transcript".to_owned(),
+            uri: "sha256:turn-audio".to_owned(),
+            captured_at: anchor,
+        }],
+        audio: VoiceTurnAudio {
+            input_hash: Some("sha256:input-audio".to_owned()),
+            input_ref: Some("/tmp/audio-input.wav".to_owned()),
+            input_sample_rate: Some(16_000),
+            output_hash: None,
+            output_ref: None,
+            output_sample_rate: None,
+            fallback_voice: false,
+            voice_profile_hash: Some("sha256:profile-audio".to_owned()),
+        },
+        metrics: VoiceTurnMetrics {
+            first_token_latency_ms: None,
+            first_audio_latency_ms: None,
+            asr_rtf: None,
+            tts_rtf: None,
+            underruns: 0,
+            clipping_count: 0,
+        },
+        error_class: None,
+        created_at: anchor,
+        updated_at: anchor,
+        completed_at: None,
+    };
+
+    state.record_voice_turn(&turn).unwrap();
+    assert_eq!(
+        state.voice_turns().unwrap()[0].state,
+        VoiceTurnState::Started
+    );
+
+    turn.state = VoiceTurnState::Transcribed;
+    turn.transcript = "turn the lights on".to_owned();
+    state.record_voice_turn(&turn).unwrap();
+    assert_eq!(
+        state.voice_turns().unwrap()[0].state,
+        VoiceTurnState::Transcribed
+    );
+
+    turn.state = VoiceTurnState::ReasoningStarted;
+    state.record_voice_turn(&turn).unwrap();
+    assert_eq!(
+        state.voice_turns().unwrap()[0].state,
+        VoiceTurnState::ReasoningStarted
+    );
+
+    turn.state = VoiceTurnState::AudioStarted;
+    turn.audio.output_ref = Some("/tmp/audio-output.wav".to_owned());
+    state.record_voice_turn(&turn).unwrap();
+    assert_eq!(
+        state.voice_turns().unwrap()[0].state,
+        VoiceTurnState::AudioStarted
+    );
+
+    turn.state = VoiceTurnState::Completed;
+    turn.reply = "done".to_owned();
+    turn.completed_at = Some(anchor);
+    state.record_voice_turn(&turn).unwrap();
+
+    let stored = state.voice_turns().unwrap()[0].clone();
+    assert_eq!(stored.state, VoiceTurnState::Completed);
+    assert_eq!(stored.reply, "done");
+    let expected_captured_at = anchor.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    assert_eq!(
+        serde_json::to_value(&stored.confirmation_evidence[0]).unwrap()["captured_at"].as_str(),
+        Some(expected_captured_at.as_str())
+    );
+
+    let threads = state.voice_text().unwrap();
+    assert_eq!(threads[0]["interaction_id"], "turn-audio");
+    assert_eq!(threads[0]["voice_state"], "confirmed");
+    assert_eq!(threads[0]["transcript"], "turn the lights on");
+    assert_eq!(threads[0]["summary"], "done");
 }
 
 #[test]

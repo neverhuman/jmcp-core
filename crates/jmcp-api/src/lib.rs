@@ -32,6 +32,7 @@ pub const PUBLIC_HTTP_ROUTES: &[&str] = &[
     "/evidence",
     "/voice-turns",
     "/voice/turns",
+    "/voice/brain/manifest",
     "/voice/brain/approvals",
     "/voice/brain/tool-policy",
     "/voice/brain/ledgers",

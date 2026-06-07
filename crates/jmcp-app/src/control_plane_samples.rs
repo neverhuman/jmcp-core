@@ -2,7 +2,8 @@ use chrono::{Duration, Utc};
 use jmcp_domain::{
     AttentionLevel, AttentionPacket, Evidence, IncidentRecord, IncidentSeverity, IncidentState,
     InventoryCard, InventoryCardKind, MemoryPromotionState, MemoryRecord, PromotionDecision,
-    PromotionVerdict, VoiceCandidate, VoiceRiskLevel, VoiceSession, VoiceSessionState,
+    PromotionVerdict, VoiceCandidate, VoiceRiskLevel, VoiceSession, VoiceSessionState, VoiceTurn,
+    VoiceTurnAudio, VoiceTurnMetrics, VoiceTurnState,
 };
 use uuid::Uuid;
 
@@ -39,6 +40,85 @@ pub fn voice_sessions_sample() -> Vec<VoiceSession> {
             state: VoiceSessionState::Candidate,
             created_at: sample_time(-13),
             updated_at: sample_time(-11),
+        },
+    ]
+}
+
+pub fn voice_turns_sample() -> Vec<VoiceTurn> {
+    vec![
+        VoiceTurn {
+            id: uuid("11111111-1111-4111-8111-111111111113"),
+            turn_id: "turn_voice_0001".to_owned(),
+            session_id: Some("session_voice_0001".to_owned()),
+            channel: "voice".to_owned(),
+            speaker_id: "jmcp-voiced".to_owned(),
+            state: VoiceTurnState::Completed,
+            transcript: "what is the current JMCP voice state".to_owned(),
+            reply: "The voice stack is healthy and the durable turn path is active.".to_owned(),
+            confidence: 0.96,
+            tool_policy_decision: Some("allowed".to_owned()),
+            tool_name: Some("local-llm".to_owned()),
+            confirmation_required: false,
+            confirmation_evidence: vec![evidence("voice.transcript", "sha256:voice-turn-1")],
+            audio: VoiceTurnAudio {
+                input_hash: Some("sha256:voice-input-1".to_owned()),
+                input_ref: Some(".live/audio/turn_voice_0001/user_input".to_owned()),
+                input_sample_rate: Some(16_000),
+                output_hash: Some("sha256:voice-output-1".to_owned()),
+                output_ref: Some(".live/audio/turn_voice_0001/assistant_output_chunk".to_owned()),
+                output_sample_rate: Some(48_000),
+                fallback_voice: false,
+                voice_profile_hash: Some("sha256:profile-1".to_owned()),
+            },
+            metrics: VoiceTurnMetrics {
+                first_token_latency_ms: Some(132.0),
+                first_audio_latency_ms: Some(318.0),
+                asr_rtf: Some(0.44),
+                tts_rtf: Some(0.71),
+                underruns: 0,
+                clipping_count: 0,
+            },
+            error_class: None,
+            created_at: sample_time(-30),
+            updated_at: sample_time(-28),
+            completed_at: Some(sample_time(-27)),
+        },
+        VoiceTurn {
+            id: uuid("11111111-1111-4111-8111-111111111114"),
+            turn_id: "turn_text_0002".to_owned(),
+            session_id: Some("session_text_0002".to_owned()),
+            channel: "text".to_owned(),
+            speaker_id: "assistant".to_owned(),
+            state: VoiceTurnState::Interrupted,
+            transcript: "please hold the bridge write lease".to_owned(),
+            reply: String::new(),
+            confidence: 0.81,
+            tool_policy_decision: Some("requires_confirmation".to_owned()),
+            tool_name: None,
+            confirmation_required: true,
+            confirmation_evidence: vec![evidence("voice.transcript", "sha256:voice-turn-2")],
+            audio: VoiceTurnAudio {
+                input_hash: Some("sha256:voice-input-2".to_owned()),
+                input_ref: Some(".live/audio/turn_text_0002/user_input".to_owned()),
+                input_sample_rate: Some(16_000),
+                output_hash: None,
+                output_ref: None,
+                output_sample_rate: None,
+                fallback_voice: true,
+                voice_profile_hash: Some("sha256:profile-2".to_owned()),
+            },
+            metrics: VoiceTurnMetrics {
+                first_token_latency_ms: Some(212.0),
+                first_audio_latency_ms: None,
+                asr_rtf: Some(0.52),
+                tts_rtf: None,
+                underruns: 1,
+                clipping_count: 1,
+            },
+            error_class: Some("barge_in".to_owned()),
+            created_at: sample_time(-20),
+            updated_at: sample_time(-18),
+            completed_at: Some(sample_time(-18)),
         },
     ]
 }

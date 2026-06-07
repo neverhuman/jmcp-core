@@ -39,7 +39,7 @@ test-rust:
     cargo test --workspace --all-targets --locked
 
 ux-qa:
-    @echo "ux-qa is owned by jmcp-web"
+    bash ops/ci/ux-qa.sh
 
 score: score-advisory
 

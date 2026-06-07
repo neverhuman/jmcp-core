@@ -8,7 +8,7 @@ use chrono::Utc;
 use jmcp_domain::{
     AdapterHealth, Approval, ApprovalChallenge, AttentionPacket, EffectLedgerEntry, Evidence,
     IncidentRecord, InventoryCard, Lease, MemoryRecord, PromotionDecision, ReplayCheckpoint,
-    VoiceSession, WorkOrder,
+    VoiceSession, VoiceTurn, WorkOrder,
 };
 use rusqlite::types::Type;
 use serde::{Deserialize, Serialize};
@@ -103,6 +103,10 @@ impl SqliteStore {
                     let session: VoiceSession = serde_json::from_str(&data)?;
                     projection.voice_sessions.push(session);
                 }
+                "voice.turn.recorded" => {
+                    let turn: VoiceTurn = serde_json::from_str(&data)?;
+                    projection.voice_turns.insert(turn.id, turn);
+                }
                 "attention.packet.recorded" => {
                     let packet: AttentionPacket = serde_json::from_str(&data)?;
                     projection.attention_packets.push(packet);
@@ -177,6 +181,16 @@ impl SqliteStore {
                 "voice_session",
                 &data,
                 &session.updated_at.to_rfc3339(),
+            )?;
+        }
+        for turn in projection.voice_turns.values() {
+            let data = serde_json::to_value(turn)?;
+            project_control_plane_on(
+                &tx,
+                turn.id,
+                "voice_turn",
+                &data,
+                &turn.updated_at.to_rfc3339(),
             )?;
         }
         for packet in &projection.attention_packets {

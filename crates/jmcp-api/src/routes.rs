@@ -68,22 +68,14 @@ pub fn router(state: AppState) -> Router {
             "/voice-sessions",
             get(voice_sessions).post(record_voice_session),
         )
-        .route(
-            "/voice-turns",
-            get(voice_sessions).post(record_voice_session),
-        )
-        .route(
-            "/voice/turns",
-            get(voice_sessions).post(record_voice_session),
-        )
+        .route("/voice-turns", get(voice_turns).post(record_voice_turn))
+        .route("/voice/turns", get(voice_turns).post(record_voice_turn))
+        .route("/voice/brain/manifest", get(voice_brain_manifest))
         .route("/voice/brain/approvals", get(approvals))
         .route("/voice/brain/tool-policy", get(voice_brain_tool_policy))
         .route("/voice/brain/ledgers", get(voice_brain_ledgers))
         .route("/voice/brain/turns/:id", get(voice_brain_turn))
-        .route(
-            "/voice-text",
-            get(voice_sessions).post(record_voice_session),
-        )
+        .route("/voice-text", get(voice_text).post(record_voice_session))
         .route(
             "/attention-packets",
             get(attention_inbox).post(record_attention_packet),

@@ -21,6 +21,68 @@ pub struct VoiceSession {
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct VoiceTurn {
+    pub id: Uuid,
+    pub turn_id: String,
+    pub session_id: Option<String>,
+    pub channel: String,
+    pub speaker_id: String,
+    pub state: VoiceTurnState,
+    pub transcript: String,
+    pub reply: String,
+    pub confidence: f32,
+    pub tool_policy_decision: Option<String>,
+    pub tool_name: Option<String>,
+    pub confirmation_required: bool,
+    pub confirmation_evidence: Vec<Evidence>,
+    pub audio: VoiceTurnAudio,
+    pub metrics: VoiceTurnMetrics,
+    pub error_class: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub completed_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceTurnState {
+    Started,
+    Transcribed,
+    ReasoningStarted,
+    ToolCandidate,
+    ConfirmationRequested,
+    AudioStarted,
+    Completed,
+    Interrupted,
+    Failed,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceTurnAudio {
+    pub input_hash: Option<String>,
+    pub input_ref: Option<String>,
+    pub input_sample_rate: Option<u32>,
+    pub output_hash: Option<String>,
+    pub output_ref: Option<String>,
+    pub output_sample_rate: Option<u32>,
+    pub fallback_voice: bool,
+    pub voice_profile_hash: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceTurnMetrics {
+    pub first_token_latency_ms: Option<f64>,
+    pub first_audio_latency_ms: Option<f64>,
+    pub asr_rtf: Option<f64>,
+    pub tts_rtf: Option<f64>,
+    pub underruns: u64,
+    pub clipping_count: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct VoiceCandidate {
     pub decision: ApprovalDecision,
     pub risk: VoiceRiskLevel,

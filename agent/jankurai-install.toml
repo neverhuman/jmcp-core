@@ -48,11 +48,6 @@ merge_policy = "keep-existing"
 path = "README-jankurai-scaffold.md"
 
 [[templates]]
-hash = "077acf1090a427846b2d0a9d33d7ef19783429a6501199bee8d8ce61786a2693"
-merge_policy = "merge-marker"
-path = "apps/web/AGENTS.md"
-
-[[templates]]
 hash = "bc79470ae7fb2ef2a13137f2e45f171aef41288efccb07ca5a0be5b1d90b2aa4"
 merge_policy = "merge-marker"
 path = "apps/api/AGENTS.md"

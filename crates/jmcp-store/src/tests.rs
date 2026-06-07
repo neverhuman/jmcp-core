@@ -4,7 +4,8 @@ use jmcp_domain::{
     Approval, ApprovalChallenge, ApprovalChallengeState, ApprovalChannel, AttentionLevel,
     AttentionPacket, Evidence, IncidentRecord, IncidentSeverity, IncidentState, InventoryCard,
     InventoryCardKind, Lease, MemoryPromotionState, MemoryRecord, PromotionDecision,
-    PromotionVerdict, VoiceCandidate, VoiceRiskLevel, VoiceSession, VoiceSessionState, WorkOrder,
+    PromotionVerdict, VoiceCandidate, VoiceRiskLevel, VoiceSession, VoiceSessionState, VoiceTurn,
+    VoiceTurnAudio, VoiceTurnMetrics, VoiceTurnState, WorkOrder,
 };
 use serde_json::json;
 use uuid::Uuid;
@@ -114,6 +115,47 @@ fn projects_control_plane_records_and_replays() {
         created_at: anchor,
         updated_at: anchor,
     };
+    let turn = VoiceTurn {
+        id: Uuid::new_v4(),
+        turn_id: "turn_123".to_owned(),
+        session_id: Some("session_123".to_owned()),
+        channel: "voice".to_owned(),
+        speaker_id: "jmcp-voiced".to_owned(),
+        state: VoiceTurnState::Completed,
+        transcript: "approve the change".to_owned(),
+        reply: "the change is approved".to_owned(),
+        confidence: 0.98,
+        tool_policy_decision: Some("allowed".to_owned()),
+        tool_name: Some("local-llm".to_owned()),
+        confirmation_required: false,
+        confirmation_evidence: vec![Evidence {
+            kind: "voice.transcript".to_owned(),
+            uri: "sha256:turn".to_owned(),
+            captured_at: anchor,
+        }],
+        audio: VoiceTurnAudio {
+            input_hash: Some("sha256:input".to_owned()),
+            input_ref: Some("/tmp/turn/input.wav".to_owned()),
+            input_sample_rate: Some(16_000),
+            output_hash: Some("sha256:output".to_owned()),
+            output_ref: Some("/tmp/turn/output.wav".to_owned()),
+            output_sample_rate: Some(48_000),
+            fallback_voice: false,
+            voice_profile_hash: Some("sha256:profile".to_owned()),
+        },
+        metrics: VoiceTurnMetrics {
+            first_token_latency_ms: Some(111.0),
+            first_audio_latency_ms: Some(222.0),
+            asr_rtf: Some(0.4),
+            tts_rtf: Some(0.7),
+            underruns: 0,
+            clipping_count: 0,
+        },
+        error_class: None,
+        created_at: anchor,
+        updated_at: anchor,
+        completed_at: Some(anchor),
+    };
     let packet = AttentionPacket {
         id: Uuid::new_v4(),
         work_order_id: None,
@@ -185,6 +227,7 @@ fn projects_control_plane_records_and_replays() {
     };
 
     store.record_voice_session(&session).unwrap();
+    store.record_voice_turn(&turn).unwrap();
     store.record_attention_packet(&packet).unwrap();
     store.record_memory_record(&memory).unwrap();
     store.record_inventory_card(&card).unwrap();
@@ -192,6 +235,7 @@ fn projects_control_plane_records_and_replays() {
     store.record_incident_record(&incident).unwrap();
 
     assert_eq!(store.list_voice_sessions().unwrap(), vec![session.clone()]);
+    assert_eq!(store.list_voice_turns().unwrap(), vec![turn.clone()]);
     assert_eq!(
         store.list_attention_packets().unwrap(),
         vec![packet.clone()]
@@ -210,6 +254,7 @@ fn projects_control_plane_records_and_replays() {
     let checkpoint = store.rebuild_work_order_projection_from_events().unwrap();
     assert_eq!(checkpoint.rebuilt_work_orders, 0);
     assert_eq!(store.list_voice_sessions().unwrap(), vec![session]);
+    assert_eq!(store.list_voice_turns().unwrap(), vec![turn]);
     assert_eq!(store.list_attention_packets().unwrap(), vec![packet]);
     assert_eq!(store.list_memory_records().unwrap(), vec![memory]);
     assert_eq!(store.list_inventory_cards().unwrap(), vec![card]);

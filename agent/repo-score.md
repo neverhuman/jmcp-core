@@ -7,15 +7,15 @@
 - Target stack ID: `rust-ts-vite-react-postgres-bounded-python`
 - Target stack: `Rust core + TypeScript/React/Vite + PostgreSQL + generated contracts + exception-only Python AI/data service`
 - Repo: `.`
-- Run ID: `1780431205`
-- Started at: `1780431205`
-- Elapsed: `3793` ms
+- Run ID: `1780791010`
+- Started at: `1780791010`
+- Elapsed: `2445` ms
 - Scope: `full`
-- Raw score: `88`
-- Final score: `70`
+- Raw score: `93`
+- Final score: `93`
 - Decision: `advisory`
 - Minimum score: `85`
-- Caps applied: `fallback-soup-in-product-code`
+- Caps applied: `none`
 
 ## Hard Rule Caps
 
@@ -34,7 +34,7 @@
 | `too-much-python-in-product-surface` | 72 | no |
 | `boundary-reclassification-evidence-gap` | 72 | no |
 | `vibe-placeholders-in-product-code` | 68 | no |
-| `fallback-soup-in-product-code` | 70 | yes |
+| `fallback-soup-in-product-code` | 70 | no |
 | `future-hostile-dead-language-in-product-code` | 64 | no |
 | `severe-duplication-in-product-code` | 70 | no |
 | `generated-zone-mutation-risk` | 76 | no |
@@ -70,9 +70,9 @@
 
 ## Copy-Code Redundancy
 
-- Status: `review` hard=`0` warning=`13` files=`101`
+- Status: `review` hard=`0` warning=`10` files=`70`
 - Policy: min-lines=`10` min-tokens=`100` max-findings=`50` include-tests=`false` strict=`false`
-- Duplicate volume: lines=`35` tokens=`101` bytes=`1041`
+- Duplicate volume: lines=`15` tokens=`55` bytes=`520`
 
 - Notes:
   - hard classes are limited to exact active-source file matches and substantial exact same-name units
@@ -81,19 +81,16 @@
 
 | Kind | Severity | Language | Lines | Tokens | Instances | Reason |
 | --- | --- | --- | ---: | ---: | --- | --- |
-| `ExactUnitDifferentName` | `Warning` | `rust` | 1 | 7 | `crates/jmcp-app/src/tests.rs:24-25, crates/jmcp-app/src/tests.rs:137-138, crates/jmcp-app/src/tests.rs:172-173, crates/jmcp-app/src/tests.rs:195-196, crates/jmcp-app/src/tests.rs:260-261, crates/jmcp-app/src/tests.rs:275-276, crates/jmcp-app/src/tests.rs:301-302, crates/jmcp-app/src/tests.rs:316-317, crates/jmcp-app/src/tests.rs:344-345, crates/jmcp-app/src/tests.rs:373-374, crates/jmcp-app/src/tests.rs:384-385, crates/jmcp-app/src/tests.rs:425-426, crates/jmcp-app/src/tests.rs:443-444, crates/jmcp-app/src/tests.rs:552-553` | `same body appears under different names across files` |
-| `ExactUnitSameName` | `Warning` | `rust` | 9 | 22 | `crates/jmcp-adapter-jeryu/src/lib.rs:315-324, crates/jmcp-app/src/runtime_health.rs:170-179` | `same-name semantic unit copied across multiple files` |
-| `ExactUnitDifferentName` | `Warning` | `typescript` | 8 | 15 | `apps/cockpit/src/runtime-api-guards.ts:70-78, apps/cockpit/src/runtime-api-guards.ts:154-162` | `same body appears under different names across files` |
+| `ExactUnitDifferentName` | `Warning` | `rust` | 1 | 7 | `crates/jmcp-app/src/tests.rs:25-26, crates/jmcp-app/src/tests.rs:138-139, crates/jmcp-app/src/tests.rs:177-178, crates/jmcp-app/src/tests.rs:288-289, crates/jmcp-app/src/tests.rs:386-387, crates/jmcp-app/src/tests.rs:409-410, crates/jmcp-app/src/tests.rs:474-475, crates/jmcp-app/src/tests.rs:489-490, crates/jmcp-app/src/tests.rs:515-516, crates/jmcp-app/src/tests.rs:530-531, crates/jmcp-app/src/tests.rs:558-559, crates/jmcp-app/src/tests.rs:587-588, crates/jmcp-app/src/tests.rs:598-599, crates/jmcp-app/src/tests.rs:639-640, crates/jmcp-app/src/tests.rs:657-658, crates/jmcp-app/src/tests.rs:766-767` | `same body appears under different names across files` |
 | `ExactUnitDifferentName` | `Warning` | `rust` | 6 | 25 | `crates/jmcp-app/src/microtasks.rs:458-464, crates/jmcp-app/src/microtasks.rs:467-473` | `same body appears under different names across files` |
 | `ExactUnitDifferentName` | `Warning` | `rust` | 1 | 2 | `crates/jmcp-domain/src/errors.rs:75-76, crates/jmcp-domain/src/errors.rs:90-91, crates/jmcp-domain/src/errors.rs:105-106, crates/jmcp-domain/src/errors.rs:120-121, crates/jmcp-domain/src/errors.rs:135-136, crates/jmcp-domain/src/errors.rs:150-151, crates/jmcp-domain/src/errors.rs:165-166` | `same body appears under different names across files` |
-| `ExactUnitDifferentName` | `Warning` | `rust` | 1 | 4 | `crates/jmcp-app/src/tests.rs:37-38, crates/jmcp-app/src/tests.rs:64-65, crates/jmcp-app/src/tests.rs:77-78, crates/jmcp-app/src/tests.rs:94-95, crates/jmcp-app/src/tests.rs:111-112` | `same body appears under different names across files` |
-| `ExactUnitSameName` | `Warning` | `typescript` | 2 | 6 | `apps/cockpit/src/lib/speechClient.ts:17-19, apps/cockpit/src/runtime-api-guards.ts:17-19, apps/cockpit/src/runtime-mappers.ts:30-32` | `same-name semantic unit copied across multiple files` |
-| `ExactUnitDifferentName` | `Warning` | `rust` | 1 | 2 | `crates/jmcp-adapter-jekko/src/worker_run.rs:281-282, crates/jmcp-api/src/universe_helpers.rs:387-388, crates/jmcp-app/src/autonomous_actions.rs:247-248, crates/jmcp-app/src/autonomous_actions.rs:256-257, crates/jmcp-app/src/autonomous_actions.rs:265-266` | `same body appears under different names across files` |
-| `ExactUnitDifferentName` | `Warning` | `rust` | 1 | 3 | `crates/jmcp-app/src/tests.rs:220-221, crates/jmcp-app/src/tests.rs:485-486, crates/jmcp-app/src/tests.rs:514-515` | `same body appears under different names across files` |
-| `ExactUnitSameName` | `Warning` | `typescript` | 2 | 4 | `apps/cockpit/src/runtime-api-guards.ts:21-23, apps/cockpit/src/runtime-mappers.ts:34-36` | `same-name semantic unit copied across multiple files` |
+| `ExactUnitDifferentName` | `Warning` | `rust` | 1 | 4 | `crates/jmcp-app/src/tests.rs:38-39, crates/jmcp-app/src/tests.rs:65-66, crates/jmcp-app/src/tests.rs:78-79, crates/jmcp-app/src/tests.rs:95-96, crates/jmcp-app/src/tests.rs:112-113` | `same body appears under different names across files` |
+| `ExactUnitDifferentName` | `Warning` | `rust` | 1 | 2 | `crates/jmcp-adapter-jekko/src/worker_run.rs:281-282, crates/jmcp-api/src/universe_helpers.rs:361-362, crates/jmcp-app/src/autonomous_actions.rs:247-248, crates/jmcp-app/src/autonomous_actions.rs:256-257, crates/jmcp-app/src/autonomous_actions.rs:265-266` | `same body appears under different names across files` |
+| `ExactUnitDifferentName` | `Warning` | `rust` | 1 | 3 | `crates/jmcp-app/src/tests.rs:434-435, crates/jmcp-app/src/tests.rs:699-700, crates/jmcp-app/src/tests.rs:728-729` | `same body appears under different names across files` |
 | `ExactUnitDifferentName` | `Warning` | `rust` | 1 | 9 | `crates/jcp-core/src/lib.rs:261-262, crates/jcp-core/src/lib.rs:270-271` | `same body appears under different names across files` |
 | `ExactUnitSameName` | `Warning` | `rust` | 1 | 1 | `crates/jmcp-domain/src/errors.rs:40-41, crates/jmcp-domain/src/errors.rs:201-202` | `same-name semantic unit copied across multiple files` |
 | `ExactUnitDifferentName` | `Warning` | `rust` | 1 | 1 | `crates/jmcp-app/src/autonomous_actions.rs:212-213, crates/jmcp-app/src/autonomous_actions.rs:223-224` | `same body appears under different names across files` |
+| `ExactUnitDifferentName` | `Warning` | `rust` | 1 | 1 | `apps/jmcp-tui/src/main.rs:125-126, crates/jmcp-approval-telegram/src/config.rs:130-131` | `same body appears under different names across files` |
 
 ## Dimensions
 
@@ -103,21 +100,21 @@
 | Contract and boundary integrity | 13 | 100 | 13.00 | contract surface found; generated contract artifacts found |
 | Proof lanes and test routing | 12 | 100 | 12.00 | one-command setup/validation lane found; deterministic fast lane found |
 | Security and supply-chain posture | 12 | 100 | 12.00 | lockfile present; secret or dependency scan tooling found |
-| Code shape and semantic surface | 12 | 47 | 5.64 | largest authored code file: crates/jmcp-api/src/routes.rs (683 LOC); code file exceeds 500 LOC |
+| Code shape and semantic surface | 12 | 65 | 7.80 | largest authored code file: crates/jmcp-api/src/routes_extra.rs (760 LOC); code file exceeds 500 LOC |
 | Data truth and workflow safety | 8 | 85 | 6.80 | database surface present; structured db boundary manifest present |
 | Observability and repair evidence | 8 | 100 | 8.00 | observability libraries or patterns found; ops/observability directory present |
 | Context economy and agent instructions | 7 | 100 | 7.00 | root `AGENTS.md` present; root `AGENTS.md` stays short |
-| Jankurai tool adoption and CI replacement | 7 | 46 | 3.22 | control-plane files present; applicable=17 |
+| Jankurai tool adoption and CI replacement | 7 | 100 | 7.00 | control-plane files present; applicable=16 |
 | Python containment and polyglot hygiene | 4 | 100 | 4.00 | no Python files in scope |
-| Build speed signals | 4 | 85 | 3.40 | build acceleration markers found; targeted test/build commands found |
+| Build speed signals | 4 | 70 | 2.80 | build acceleration markers found; targeted test/build commands found |
 
 ## Reference Profile Structure
 
-- Applicable cells: `10` canonical=`10` noncanonical=`0` guidance missing=`0`
+- Applicable cells: `8` canonical=`8` noncanonical=`0` guidance missing=`0`
 
 | Cell | Status | Canonical | Detected | Aliases | Guidance | Owner | Proof lane | Agent fix |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `web` | `canonical` | `apps/web/` | `apps/web` | `frontend/, ui/, packages/web/, packages/ui/` | `present` | `apps/web` | `rendered UX / Playwright` | `keep `apps/web/AGENTS.md` aligned with owns / forbidden / proof lane guidance` |
+| `web` | `not_applicable` | `apps/web/` | `-` | `frontend/, ui/, packages/web/, packages/ui/` | `not_required` | `apps/web` | `rendered UX / Playwright` | `no action` |
 | `api` | `canonical` | `apps/api/` | `apps/api` | `api/, server/, backend/` | `present` | `apps/api` | `edge handler / contract tests` | `keep `apps/api/AGENTS.md` aligned with owns / forbidden / proof lane guidance` |
 | `domain` | `canonical` | `crates/domain/` | `crates/domain` | `domain/, core/` | `present` | `crates/domain` | `unit / property tests` | `keep `crates/domain/AGENTS.md` aligned with owns / forbidden / proof lane guidance` |
 | `application` | `canonical` | `crates/application/` | `crates/application` | `application/, usecases/, use-cases/` | `present` | `crates/application` | `use-case / authz tests` | `keep `crates/application/AGENTS.md` aligned with owns / forbidden / proof lane guidance` |
@@ -125,7 +122,7 @@
 | `workers` | `canonical` | `crates/workers/` | `crates/workers` | `workers/, jobs/, scheduler/, queue/` | `present` | `crates/workers` | `workflow / replay tests` | `keep `crates/workers/AGENTS.md` aligned with owns / forbidden / proof lane guidance` |
 | `contracts` | `canonical` | `contracts/` | `contracts` | `openapi/, protobuf/, json-schema/, generated/` | `present` | `contracts` | `generation / drift checks` | `keep `contracts/AGENTS.md` aligned with owns / forbidden / proof lane guidance` |
 | `db` | `canonical` | `db/` | `db` | `migrations/, constraints/, sql/` | `present` | `db` | `migration / constraint tests` | `keep `db/AGENTS.md` aligned with owns / forbidden / proof lane guidance` |
-| `python-ai` | `canonical` | `python/ai-service/` | `python, python/ai-service` | `python/, ai-service/, evals/, embeddings/, model/` | `present` | `python/ai-service` | `eval / contract tests` | `keep `python/ai-service/AGENTS.md` aligned with owns / forbidden / proof lane guidance` |
+| `python-ai` | `not_applicable` | `python/ai-service/` | `-` | `python/, ai-service/, evals/, embeddings/, model/` | `not_required` | `python/ai-service` | `eval / contract tests` | `no action` |
 | `ops` | `canonical` | `ops/` | `.github, .github/workflows, ops` | `.github/, .github/workflows/, ci/, release/, observability/, security/` | `present` | `ops` | `security lane / workflow lint` | `keep `ops/AGENTS.md` aligned with owns / forbidden / proof lane guidance` |
 
 ## Rendered UX QA
@@ -137,42 +134,50 @@
 ## Tool Adoption
 
 - Control plane present: `true`
-- Applicable tools: `17`
-- Configured: `17`
-- CI evidence: `4`
-- Artifact verified: `4`
-- Replaced count: `4`
-- Missing CI evidence: `audit-ci, proof-routing, copy-code, security, ci-bad-behavior, git-bad-behavior, release-bad-behavior, contract-drift, authz-matrix, input-boundary, agent-tool-supply, release-readiness, cost-budget`
+- Applicable tools: `16`
+- Configured: `16`
+- CI evidence: `16`
+- Artifact verified: `16`
+- Replaced count: `16`
+- Missing CI evidence: `none`
 
 | Tool | Category | Mode | Status | Replaced | Artifacts |
 | --- | --- | --- | --- | --- | --- |
-| `audit-ci` | `audit` | `auto` | `configured` | `manual repo scoring, ad hoc score gates` | `agent/repo-score.json, agent/repo-score.md` |
-| `proof-routing` | `proof` | `auto` | `configured` | `ad hoc proof lane selection, manual proof receipts` | `agent/repo-score.json, agent/repo-score.md, target/jankurai/repair-queue.jsonl` |
+| `audit-ci` | `audit` | `auto` | `artifact_verified` | `manual repo scoring, ad hoc score gates` | `agent/repo-score.json, agent/repo-score.md` |
+| `proof-routing` | `proof` | `auto` | `artifact_verified` | `ad hoc proof lane selection, manual proof receipts` | `agent/repo-score.json, agent/repo-score.md, target/jankurai/repair-queue.jsonl` |
 | `proofbind` | `proof` | `auto` | `artifact_verified` | `manual changed-surface routing, ad hoc proof obligation lists` | `target/jankurai/proofbind/surface-witness.json, target/jankurai/proofbind/obligations.json` |
 | `proofmark-rust` | `proof` | `auto` | `artifact_verified` | `line-only coverage review, manual in-diff mutation review` | `target/jankurai/proofmark/proofmark-receipt.json, target/jankurai/proofmark/proof-receipt.json` |
-| `copy-code` | `audit` | `auto` | `configured` | `ad hoc copy-code review, manual duplication triage` | `target/jankurai/copy-code.json, target/jankurai/copy-code.md` |
-| `security` | `security` | `auto` | `configured` | `gitleaks, dependency review, SBOM/provenance` | `target/jankurai/security/evidence.json` |
-| `ci-bad-behavior` | `security` | `auto` | `configured` | `mutable workflow refs, secret echo/debug workflow checks, non-blocking security scans` | `target/jankurai/language-bad-behavior.log` |
-| `git-bad-behavior` | `audit` | `auto` | `configured` | `destructive git automation, force-push release scripts, hidden stash-based state` | `target/jankurai/language-bad-behavior.log` |
-| `release-bad-behavior` | `release` | `auto` | `configured` | `manual release checklist, ad hoc tag and artifact review, manual provenance review` | `target/jankurai/language-bad-behavior.log` |
+| `copy-code` | `audit` | `auto` | `artifact_verified` | `ad hoc copy-code review, manual duplication triage` | `target/jankurai/copy-code.json, target/jankurai/copy-code.md` |
+| `security` | `security` | `auto` | `artifact_verified` | `gitleaks, dependency review, SBOM/provenance` | `target/jankurai/security/evidence.json` |
+| `ci-bad-behavior` | `security` | `auto` | `artifact_verified` | `mutable workflow refs, secret echo/debug workflow checks, non-blocking security scans` | `target/jankurai/language-bad-behavior.log` |
+| `git-bad-behavior` | `audit` | `auto` | `artifact_verified` | `destructive git automation, force-push release scripts, hidden stash-based state` | `target/jankurai/language-bad-behavior.log` |
+| `release-bad-behavior` | `release` | `auto` | `artifact_verified` | `manual release checklist, ad hoc tag and artifact review, manual provenance review` | `target/jankurai/language-bad-behavior.log` |
 | `ux-qa` | `ux` | `auto` | `artifact_verified` | `playwright, axe-core, visual baselines` | `target/jankurai/ux-qa.json` |
 | `db-migration-analyze` | `db` | `auto` | `not_applicable` | `manual migration review` | `target/jankurai/migration-report.json` |
-| `contract-drift` | `contract` | `auto` | `configured` | `handwritten contract drift checks, openapi diff` | `agent/repo-score.json, agent/repo-score.md` |
+| `contract-drift` | `contract` | `auto` | `artifact_verified` | `handwritten contract drift checks, openapi diff` | `agent/repo-score.json, agent/repo-score.md` |
 | `rust-witness` | `rust` | `auto` | `artifact_verified` | `manual witness graphing` | `target/jankurai/rust/witness-graph.json` |
 | `vibe-coverage` | `audit` | `auto` | `not_applicable` | `manual vibe-coding coverage spreadsheet` | `target/jankurai/vibe-coverage.json, target/jankurai/vibe-coverage.md` |
 | `coverage-evidence` | `proof` | `auto` | `not_applicable` | `manual coverage report review, ad hoc mutation survivor review` | `target/jankurai/coverage/coverage-audit.json, target/jankurai/coverage/coverage-audit.md` |
-| `authz-matrix` | `security` | `auto` | `configured` | `manual authz matrix review` | `agent/repo-score.json, agent/repo-score.md` |
-| `input-boundary` | `security` | `auto` | `configured` | `manual unsafe sink review` | `agent/repo-score.json, agent/repo-score.md` |
-| `agent-tool-supply` | `security` | `auto` | `configured` | `manual MCP/tool trust review` | `agent/repo-score.json, agent/repo-score.md` |
-| `release-readiness` | `release` | `auto` | `configured` | `manual launch checklist` | `agent/repo-score.json, agent/repo-score.md` |
-| `cost-budget` | `release` | `auto` | `configured` | `manual spend review` | `agent/repo-score.json, agent/repo-score.md` |
+| `authz-matrix` | `security` | `auto` | `artifact_verified` | `manual authz matrix review` | `agent/repo-score.json, agent/repo-score.md` |
+| `input-boundary` | `security` | `auto` | `not_applicable` | `manual unsafe sink review` | `agent/repo-score.json, agent/repo-score.md` |
+| `agent-tool-supply` | `security` | `auto` | `artifact_verified` | `manual MCP/tool trust review` | `agent/repo-score.json, agent/repo-score.md` |
+| `release-readiness` | `release` | `auto` | `artifact_verified` | `manual launch checklist` | `agent/repo-score.json, agent/repo-score.md` |
+| `cost-budget` | `release` | `auto` | `artifact_verified` | `manual spend review` | `agent/repo-score.json, agent/repo-score.md` |
+
+## Security evidence (ingested)
+
+- Source: `target/jankurai/security/evidence.json`
+- Envelope exit code: `0` · elapsed: `6169` ms · strict: `false`
+- Commands — ran: `1`, skipped: `0`, failed: `0`
+- Generated at: `1780790349`
+- Git HEAD (envelope): `d9e7d7472c99364d79cea9fcc33bc5b5ed5aa607`
 
 ## Boundary manifest (ingested)
 
 - Path: `agent/boundaries.toml`
 - Stack: `rust-ts-vite-react-postgres-bounded-python` · version: `0.4.0`
 - Queue path counts — adapter: `2`, event_contract: `1`, generated_type: `1`, client_marker: `7`, streaming_exception: `1`
-- Content fingerprint: `sha256:441612192807b4437d9dd11275108b76f007606932c6a9a66974759b958db6d4`
+- Content fingerprint: `sha256:03096549495f875dd7a0bc6ec6751180cc4e360eb7f847d96a7ef150936a8a30`
 
 ## Boundary Reclassifications
 
@@ -185,21 +190,21 @@ No audited runtime boundary reclassifications declared.
    Check: `HLT-001-DEAD-MARKER:shape` `soft` confidence `0.76`
    Route: TLR `Entropy`, lane `fast`, owner `tools`
    Docs: `docs/audit-rubric.md#future-hostile-language-rule`
-   Reason: `Code shape and semantic surface` scored 47 below the standard floor of 85
+   Reason: `Code shape and semantic surface` scored 65 below the standard floor of 85
    Fix: split large or ambiguous authored code into smaller semantic modules with focused tests
    Rerun: `just fast`
-   Fingerprint: `sha256:6785a014556577d677281e0dcd66ef84f7808623e816a9ce0bbb389c48d685e2`
-   Evidence: largest authored code file: crates/jmcp-api/src/routes.rs (683 LOC), code file exceeds 500 LOC, most code files stay under 300 LOC, copy-code advisory classes found: 13 (advisory only, no score impact)
-2. `high` `vibe` `apps/jmcpctl/src/main.rs:164`
-   Rule: `HLT-001-DEAD-MARKER`
-   Check: `HLT-001-DEAD-MARKER:vibe` `hard` confidence `0.88`
-   Route: TLR `Entropy`, lane `fast`, owner `apps`
-   Docs: `docs/audit-rubric.md#future-hostile-language-rule`
-   Reason: fallback soup detected in product code
-   Fix: collapse fallback chains into explicit typed states with bounded retry policy, telemetry, and documented repair guidance
+   Fingerprint: `sha256:e90a6e3c91b0cc842abc660e544089163c3b59d733dde8b77563eafe3deee8c7`
+   Evidence: largest authored code file: crates/jmcp-api/src/routes_extra.rs (760 LOC), code file exceeds 500 LOC, most code files stay under 300 LOC, copy-code advisory classes found: 10 (advisory only, no score impact)
+2. `medium` `proof` `Justfile`
+   Rule: `HLT-018-PERF-CONCURRENCY-DRIFT`
+   Check: `HLT-018-PERF-CONCURRENCY-DRIFT:proof` `soft` confidence `0.76`
+   Route: TLR `Verification`, lane `fast`, owner `workspace`
+   Docs: `docs/testing.md`
+   Reason: `Build speed signals` scored 70 below the standard floor of 85
+   Fix: add fast deterministic build/test targets, caches, and narrow proof lanes for agent iteration
    Rerun: `just fast`
-   Fingerprint: `sha256:19680d212ee4de0b7da8cbf4032bf58fba7f5082e01914a46f2a410303536800`
-   Evidence: apps/jmcpctl/src/main.rs:164 result.voice_duration.unwrap_or_default(),
+   Fingerprint: `sha256:a256a7390d4b91a5b0a95d6f092e524c8f4080f27fe2b62e28cf0801343d0fef`
+   Evidence: build acceleration markers found, targeted test/build commands found, locked dependency graph present, CI cache hint found
 
 ## Policy
 
@@ -209,7 +214,7 @@ No audited runtime boundary reclassifications declared.
 
 ## Agent Fix Queue
 
-1. `high` `HLT-001-DEAD-MARKER` `apps/jmcpctl/src/main.rs` - collapse fallback chains into explicit typed states with bounded retry policy, telemetry, and documented repair guidance
-   Route: `Entropy`/`fast`
+1. `medium` `HLT-018-PERF-CONCURRENCY-DRIFT` `Justfile` - add fast deterministic build/test targets, caches, and narrow proof lanes for agent iteration
+   Route: `Verification`/`fast`
 2. `medium` `HLT-001-DEAD-MARKER` `.` - split large or ambiguous authored code into smaller semantic modules with focused tests
    Route: `Entropy`/`fast`
